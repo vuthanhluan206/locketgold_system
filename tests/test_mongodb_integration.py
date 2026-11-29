@@ -214,3 +214,92 @@ def test_real_mongodb_accounts_rotation_and_cold_starts(monkeypatch):
     finally:
         asyncio.run(cleanup())
         get_settings.cache_clear()
+
+
+@pytest.mark.skipif(not os.environ.get('TEST_MONGODB_URI'), reason='Requires disposable MongoDB replica set')
+def test_durable_receipt_restore_and_single_use_invite(monkeypatch):
+    from pymongo import MongoClient
+
+    uri = os.environ['TEST_MONGODB_URI']
+    name = 'locket_test_' + uuid4().hex
+    secret = secrets.token_urlsafe(40)
+    service = secrets.token_urlsafe(40)
+    pw = secrets.token_urlsafe(24)
+    values = {
+        'APP_ENV': 'staging', 'MONGODB_URI': uri, 'MONGODB_DATABASE': name,
+        'SUPERADMIN_EMAIL': 'admin@example.test', 'SUPERADMIN_PASSWORD_HASH': hash_password(pw),
+        'ALLOWED_HOSTS': '["localhost"]', 'SUBSCRIBER_API_TOKEN': service, 'REVENUECAT_WEBHOOK_TOKEN': secret,
+        'REQUIRE_HTTPS': 'false', 'ROOT_CA_PATH': '', 'ROOT_CA_PEM': '',
+    }
+    for k, v in values.items():
+        monkeypatch.setenv(k, v)
+    get_settings.cache_clear()
+    headers = {'Authorization': 'Bearer ' + service}
+    uid = 'MongoIntegVerifiedUid1234567'
+    url = 'http://localhost'
+    with MongoClient(uri, serverSelectionTimeoutMS=5000) as client:
+        if not client.admin.command('hello').get('setName'):
+            pytest.skip('Requires multi-document transactions')
+        db = client[name]
+        try:
+            with TestClient(create_app(), base_url=url) as http:
+                minted = http.post('/api/lab/storekit/sandbox-transaction', headers=headers, json={'app_user_id': uid})
+                assert minted.status_code == 200, minted.text
+                receipt = {'app_user_id': uid, 'jws_transaction': minted.json()['jws_transaction']}
+                first = http.post('/v1/receipts', headers=headers, json=receipt)
+                assert first.status_code == 200, first.text
+                assert first.headers['x-lab-entitlement-status'] == 'active'
+                sub = first.json()['subscriber']['subscriptions']['com.locket.gold.yearly']
+                assert sub['store'] == 'lab' and sub['is_sandbox'] is True
+                assert sub['store_transaction_id'] == minted.json()['decoded_payload']['transactionId']
+                initial = db.accounts_v2.find_one({'firebase_uid': uid})
+                assert initial['grant_basis'] == 'verified_payment'
+                assert initial['_server_uid_proof'] is False
+                assert db.payment_transactions.count_documents({}) == 1
+            with TestClient(create_app(), base_url=url) as http:
+                restored = http.post('/v1/receipts', headers=headers, json={**receipt, 'is_restore': True})
+                assert restored.status_code == 200, restored.text
+                assert restored.headers['x-lab-entitlement-status'] == 'active'
+                assert db.payment_events.count_documents({}) == 1
+                assert db.entitlements.find_one({'account_id': uid})['grant_revision'] == initial['grant_revision']
+                now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+                event = {'id': 'renewal-audit', 'type': 'RENEWAL', 'environment': 'SANDBOX', 'app_user_id': uid,
+                         'product_id': 'com.locket.gold.monthly', 'transaction_id': 'audit-renewal',
+                         'original_transaction_id': minted.json()['decoded_payload']['transactionId'],
+                         'purchased_at_ms': now_ms, 'expiration_at_ms': now_ms + 600000, 'event_timestamp_ms': now_ms}
+                webhook_headers = {'Authorization': 'Bearer ' + secret}
+                def webhook(payload):
+                    return http.post('/api/webhooks/revenuecat', headers=webhook_headers, json={'event': payload})
+                renewal = webhook(event)
+                assert renewal.status_code == 200, renewal.text
+                assert webhook(event).json()['duplicate'] is True
+                assert webhook({**event, 'product_id': 'com.locket.gold.yearly'}).status_code == 409
+                assert db.entitlements.find_one({'account_id': uid})['grant_revision'] == renewal.json()['synced']['grant_revision']
+                assert webhook({**event, 'id': 'cancel', 'type': 'CANCELLATION'}).json()['entitlement_changed'] is False
+                assert db.entitlements.find_one({'account_id': uid})['status'] == 'active'
+                login = http.post('/api/admin/login', json={'email': values['SUPERADMIN_EMAIL'], 'password': pw})
+                admin = {'Authorization': 'Bearer ' + login.json()['access_token']}
+                create = http.post('/admin/invites', headers=admin, json={'code': 'ONE-ONLY', 'max_uses': 1})
+                assert create.status_code == 200, create.text
+                issued = {'alpha': '4Vee1rBLoJN9TDjql9xPzDEuf5D2', 'beta': 'juNBPjHxRYeYXtMzPIy0YSjzIL83'}
+                def public_link(target):
+                    handle = target.rsplit('/', 1)[-1]
+                    return httpx.Response(200, text=f'<a href="https://locket.camera/invites/{issued[handle]}907433b66b8185cb">Add</a>')
+                http.app.state.public_link_fetcher = public_link
+                def redeem(handle):
+                    return http.post('/api/gold/activate', json={'username': handle, 'invite_code': 'ONE-ONLY'})
+                async def race():
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=http.app), base_url=url) as racers:
+                        return await asyncio.gather(*(racers.post('/api/gold/activate', json={
+                            'username': handle, 'invite_code': 'ONE-ONLY',
+                        }) for handle in issued))
+                outcomes = http.portal.call(race)
+                assert sum(r.status_code == 200 for r in outcomes) == 1, [r.text for r in outcomes]
+                assert all(r.status_code in (200, 409, 503) for r in outcomes)
+                invite = db.invites.find_one({'code': 'ONE-ONLY'})
+                assert invite['used_count'] == len(invite['used_by']) == 1
+                assert db.entitlements.count_documents({'account_id': {'$in': list(issued.values())}}) == 1
+                assert redeem(invite['used_by'][0]).status_code == 409
+        finally:
+            client.drop_database(name)
+            get_settings.cache_clear()

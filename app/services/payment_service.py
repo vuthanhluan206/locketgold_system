@@ -34,6 +34,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 from cryptography.x509.oid import NameOID
 from fastapi import HTTPException
+from pymongo.errors import DuplicateKeyError
+from ..database import account_write_options
 
 from ..models import DEFAULT_ACTIVE_GOLD_FEATURES
 from .entitlement_service import FIREBASE_UID_RE, extract_verified_uid_metadata
@@ -47,7 +49,6 @@ SUPPORTED_GOLD_PRODUCTS = {
 }
 
 ALLOWED_BUNDLE_IDS = {
-    'com.locket.Locket',
     'bond.vuthanhluan.locketgold.lab',
 }
 
@@ -69,6 +70,28 @@ def get_or_create_sandbox_storekit_key(app_state: Any) -> ec.EllipticCurvePrivat
         key = ec.generate_private_key(ec.SECP256R1())
         setattr(app_state, '_sandbox_storekit_ec_key', key)
     return key
+
+
+def lab_public_key_der(key):
+    return key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+
+async def receipt_lab_public_key(state, token):
+    try:
+        header = json.loads(_b64url_decode(token.split('.', 1)[0]))
+    except (ValueError, UnicodeError) as exc:
+        raise ValueError('Malformed receipt header') from exc
+    if not isinstance(header, dict):
+        raise ValueError('Invalid receipt header')
+    if 'x5c' in header:
+        return None
+    kid = header.get('kid')
+    if not isinstance(kid, str) or len(kid) != 16:
+        raise ValueError('Invalid Lab signing key ID')
+    registered = await state.lab_signers.find_one({'_id': kid})
+    if not registered:
+        raise ValueError('Unknown Lab signing key')
+    return serialization.load_der_public_key(registered['public_key'])
 
 
 def generate_storekit2_x5c_test_chain(
@@ -186,7 +209,7 @@ def sign_storekit2_sandbox_jws(
     revocation_date: datetime | None = None,
     signed_date: datetime | None = None,
     environment: Literal['Sandbox', 'Xcode'] = 'Sandbox',
-    bundle_id: str = 'com.locket.Locket',
+    bundle_id: str = 'bond.vuthanhluan.locketgold.lab',
     x5c_chain: list[str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """
@@ -197,7 +220,7 @@ def sign_storekit2_sandbox_jws(
     p_dt = purchase_date or now
     e_dt = expires_date or (now + timedelta(days=365))
     s_dt = signed_date or now
-    tx_id = transaction_id or f'2000000{int(now.timestamp() * 1000) % 1000000000:09d}'
+    tx_id = transaction_id or f'lab-{uuid4().hex}'
     orig_tx_id = original_transaction_id or tx_id
 
     pub_der = private_key.public_key().public_bytes(
@@ -285,7 +308,10 @@ def _verify_x5c_certificate_chain(
         nva = cert_not_valid_after_utc(cert)
         if not (nvb <= now < nva):
             raise ValueError(f'Certificate at x5c[{idx}] is expired or not yet valid')
-        bc = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+        try:
+            bc = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+        except x509.ExtensionNotFound as exc:
+            raise ValueError('Missing certificate BasicConstraints') from exc
         if idx == 0 and bc.ca:
             raise ValueError('Leaf certificate at x5c[0] must not be a CA certificate')
         if idx > 0 and not bc.ca:
@@ -303,7 +329,7 @@ def _verify_x5c_certificate_chain(
 
     verify_cert_directly_issued_by(certs[-1], trusted_root_ca_cert)
     leaf_pub = certs[0].public_key()
-    if not isinstance(leaf_pub, ec.EllipticCurvePublicKey):
+    if not isinstance(leaf_pub, ec.EllipticCurvePublicKey) or not isinstance(leaf_pub.curve, ec.SECP256R1):
         raise ValueError('StoreKit 2 x5c[0] leaf certificate must hold an ECDSA public key')
     return leaf_pub
 
@@ -376,29 +402,22 @@ def verify_storekit2_sandbox_jws(
     if env not in {'Sandbox', 'Xcode'}:
         raise ValueError(f"Only authorized 'Sandbox' or 'Xcode' StoreKit environments are accepted in Lab (got '{env}')")
 
-    for req_field in ('transactionId', 'originalTransactionId', 'purchaseDate', 'expiresDate'):
-        if req_field not in payload:
-            raise ValueError(f"Missing required StoreKit 2 field '{req_field}'")
+    for field in ('transactionId', 'originalTransactionId'):
+        if not isinstance(payload.get(field), str) or not payload[field].strip():
+            raise ValueError(f'Invalid {field}')
+    for field in ('purchaseDate', 'expiresDate', 'signedDate', 'revocationDate'):
+        if field == 'revocationDate' and field not in payload:
+            continue
+        if type(payload.get(field)) is not int or not 0 < payload[field] <= 253402300799000:
+            raise ValueError(f'Invalid {field}')
+    if payload['expiresDate'] < payload['purchaseDate']:
+        raise ValueError('Expiration precedes purchase')
+    if payload.get('app_user_id') and payload.get('appAccountToken') and payload['app_user_id'] != payload['appAccountToken']:
+        raise ValueError('Conflicting signed account identifiers')
 
     payload['_trust_anchor'] = trust_anchor
     payload['_payment_trust_level'] = payment_trust_level
     return payload
-
-
-def _get_tx_registry(app_state: Any) -> dict[str, dict[str, Any]]:
-    reg = getattr(app_state, '_payment_tx_registry', None)
-    if not isinstance(reg, dict):
-        reg = {}
-        setattr(app_state, '_payment_tx_registry', reg)
-    return reg
-
-
-def _get_webhook_event_registry(app_state: Any) -> dict[str, dict[str, Any]]:
-    reg = getattr(app_state, '_webhook_event_registry', None)
-    if not isinstance(reg, dict):
-        reg = {}
-        setattr(app_state, '_webhook_event_registry', reg)
-    return reg
 
 
 async def apply_verified_payment_state_to_ssot(
@@ -417,6 +436,9 @@ async def apply_verified_payment_state_to_ssot(
     trust_anchor: str = 'lab_internal_sandbox_key',
     payment_trust_level: str = 'lab_simulated_jws',
     event_timestamp_ms: int | None = None,
+    payment_store: str = 'lab',
+    event_id: str | None = None,
+    event_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     """
     Synchronize a verified transaction or authenticated RevenueCat Webhook event into MongoDB SSOT:
@@ -432,174 +454,204 @@ async def apply_verified_payment_state_to_ssot(
             'Verified payment/subscription synchronization requires a canonical 28-character Firebase UID (app_user_id)',
         )
 
+    if product_id not in SUPPORTED_GOLD_PRODUCTS:
+        raise HTTPException(422, 'Unsupported product')
     orig_tx = (original_transaction_id or transaction_id or '').strip()
-    tx_reg = _get_tx_registry(request.app.state)
-    for tx_key in {k for k in (transaction_id.strip(), orig_tx) if k}:
-        existing_binding = tx_reg.get(tx_key)
-        if existing_binding and existing_binding.get('app_user_id') != app_user_id:
+    state = request.app.state
+    if getattr(state, 'transactions_supported', None) is False:
+        raise HTTPException(503, 'Payment writes require transactional MongoDB')
+    async with account_write_options(request) as options:
+        # Existing deployments wrote only the current transaction IDs to entitlements.
+        # Preserve any ownership that can still be reconstructed during the upgrade.
+        persisted_owner = await state.entitlements.find_one({
+            'account_id': {'$ne': app_user_id},
+            '$or': [{'store_transaction_id': {'$in': [transaction_id, orig_tx]}},
+                    {'original_transaction_id': {'$in': [transaction_id, orig_tx]}}],
+        }, {'_id': 1}, **options)
+        if persisted_owner:
+            raise HTTPException(409, 'Transaction already bound to another account')
+        ledger = state.payment_transactions
+        for tx_key in sorted({transaction_id, orig_tx}):
+            try:
+                await ledger.update_one({'_id': tx_key, 'app_user_id': app_user_id},
+                                        {'$setOnInsert': {'app_user_id': app_user_id}}, upsert=True, **options)
+            except DuplicateKeyError as exc:
+                raise HTTPException(409, 'Transaction already bound to another account') from exc
+        if event_id:
+            seen = await state.payment_events.find_one({'_id': event_id}, **options)
+            if seen:
+                if seen['fingerprint'] != event_fingerprint:
+                    raise HTTPException(409, 'Payment event ID conflict')
+                return {**seen['result'], '_duplicate': True}
+
+        accounts_v2 = getattr(request.app.state, 'accounts_v2', None)
+        entitlements = getattr(request.app.state, 'entitlements', None)
+
+        existing_v2 = None
+        if accounts_v2 is not None and hasattr(accounts_v2, 'find_one'):
+            for query_field in ('firebase_uid', 'locket_id'):
+                res = accounts_v2.find_one({query_field: app_user_id}, {'_id': 0}, **options)
+                if hasattr(res, '__await__'):
+                    res = await res
+                if isinstance(res, dict):
+                    existing_v2 = res
+                    break
+
+        if existing_v2 and existing_v2.get('firebase_uid') not in (None, app_user_id):
+            raise HTTPException(409, 'Payment account conflicts with an existing UID')
+        now = datetime.now(timezone.utc)
+        eff_event_ms = event_timestamp_ms if event_timestamp_ms is not None else int(now.timestamp() * 1000)
+        prev_event_ms = int(existing_v2.get('last_payment_event_ms') or 0) if isinstance(existing_v2, dict) else 0
+        tied_reactivation = (
+            eff_event_ms == prev_event_ms and existing_v2
+            and existing_v2.get('status') in ('revoked', 'expired') and not revoked_dt and expires_dt > now
+        )
+        if prev_event_ms and (eff_event_ms < prev_event_ms or tied_reactivation):
             raise HTTPException(
                 409,
-                f"Transaction '{tx_key}' is already bound to another account and cannot be replayed across accounts",
+                f'Stale out-of-order payment/webhook event ({eff_event_ms} < {prev_event_ms}) rejected',
             )
 
-    accounts_v2 = getattr(request.app.state, 'accounts_v2', None)
-    entitlements = getattr(request.app.state, 'entitlements', None)
+        if revoked_dt is not None:
+            computed_status = 'revoked'
+        elif expires_dt <= now:
+            computed_status = 'expired'
+        else:
+            computed_status = 'active'
 
-    existing_v2 = None
-    if accounts_v2 is not None and hasattr(accounts_v2, 'find_one'):
-        for query_field in ('firebase_uid', 'locket_id'):
-            res = accounts_v2.find_one({query_field: app_user_id}, {'_id': 0})
-            if hasattr(res, '__await__'):
-                res = await res
-            if isinstance(res, dict):
-                existing_v2 = res
-                break
-
-    now = datetime.now(timezone.utc)
-    eff_event_ms = event_timestamp_ms if event_timestamp_ms is not None else int(now.timestamp() * 1000)
-    prev_event_ms = int(existing_v2.get('last_payment_event_ms') or 0) if isinstance(existing_v2, dict) else 0
-    if prev_event_ms and eff_event_ms < prev_event_ms:
-        raise HTTPException(
-            409,
-            f'Stale out-of-order payment/webhook event ({eff_event_ms} < {prev_event_ms}) rejected',
+        target_locket_id = (
+            existing_v2.get('locket_id')
+            if isinstance(existing_v2, dict) and existing_v2.get('locket_id')
+            else app_user_id
         )
+        new_rev = uuid4().hex
 
-    for tx_key in {k for k in (transaction_id.strip(), orig_tx) if k}:
-        tx_reg[tx_key] = {'app_user_id': app_user_id, 'updated_at_ms': eff_event_ms}
+        # Honest UID Assurance & Grant Basis Policy:
+        # A Lab self-signed JWS (`lab_simulated_jws`) NEVER forges `_server_uid_proof = True` or `verified_uid`.
+        # Only preserve `_server_uid_proof = True` if the account already had independent server UID proof.
+        already_verified = bool(existing_v2 and extract_verified_uid_metadata(existing_v2)[1])
+        if already_verified:
+            ver_status = 'verified_uid'
+            ver_method = 'trusted_proof'
+            ver_source = str(existing_v2.get('verification_source') or 'verified_subscriber_traffic')
+            server_proof = True
+            uid_assurance = 'independently_verified'
+            grant_basis = 'independently_verified'
+        else:
+            ver_status = 'unverified_uid'
+            ver_method = str(existing_v2.get('verification_method') or 'authenticated_lookup') if isinstance(existing_v2, dict) else 'direct_uid'
+            ver_source = (existing_v2 or {}).get('verification_source') or 'payment_subject'
+            server_proof = False
+            uid_assurance = (existing_v2 or {}).get('uid_assurance') or 'none'
+            grant_basis = 'verified_payment'
 
-    if revoked_dt is not None:
-        computed_status = 'revoked'
-    elif expires_dt <= now:
-        computed_status = 'expired'
-    else:
-        computed_status = 'active'
-
-    target_locket_id = (
-        existing_v2.get('locket_id')
-        if isinstance(existing_v2, dict) and existing_v2.get('locket_id')
-        else app_user_id
-    )
-    prev_rev = int(existing_v2.get('grant_revision') or 0) if isinstance(existing_v2, dict) else 0
-    new_rev = prev_rev + 1
-
-    # Honest UID Assurance & Grant Basis Policy:
-    # A Lab self-signed JWS (`lab_simulated_jws`) NEVER forges `_server_uid_proof = True` or `verified_uid`.
-    # Only preserve `_server_uid_proof = True` if the account already had independent server UID proof.
-    already_verified = bool(existing_v2 and extract_verified_uid_metadata(existing_v2)[1])
-    if already_verified:
-        ver_status = 'verified_uid'
-        ver_method = 'trusted_proof'
-        ver_source = str(existing_v2.get('verification_source') or 'verified_subscriber_traffic')
-        server_proof = True
-        uid_assurance = 'independently_verified'
-        grant_basis = 'independently_verified'
-    else:
-        ver_status = 'unverified_uid'
-        ver_method = str(existing_v2.get('verification_method') or 'authenticated_lookup') if isinstance(existing_v2, dict) else 'direct_uid'
-        ver_source = str(existing_v2.get('verification_source') or 'locket_public_share_link') if isinstance(existing_v2, dict) else 'locket_public_share_link'
-        server_proof = False
-        uid_assurance = 'public_derived'
-        grant_basis = 'admin_authorized_public_uid'
-
-    v2_updates: dict[str, Any] = {
-        'schema_version': 2,
-        'account_id': app_user_id,
-        'locket_id': target_locket_id,
-        'firebase_uid': app_user_id,
-        'uid_verified': server_proof,
-        'verification_status': ver_status,
-        'verification_method': ver_method,
-        'verification_source': ver_source,
-        '_server_uid_proof': server_proof,
-        'uid_resolution_status': 'found',
-        'uid_source': 'verified_provider' if server_proof else 'public_share_link',
-        'uid_assurance': uid_assurance,
-        'grant_basis': grant_basis,
-        'grant_revision': new_rev,
-        'status': computed_status,
-        'product_identifier': product_id if product_id in SUPPORTED_GOLD_PRODUCTS else 'com.locket.gold.yearly',
-        'store_transaction_id': transaction_id,
-        'original_transaction_id': orig_tx,
-        'payment_environment': environment,
-        'payment_trust_anchor': trust_anchor,
-        'payment_trust_level': payment_trust_level,
-        'last_payment_event': event_source,
-        'last_payment_event_ms': eff_event_ms,
-        'purchase_date': purchase_dt,
-        'expires_date': expires_dt,
-        'revoked_at': revoked_dt if computed_status == 'revoked' else None,
-        'revoke_reason': f'Revoked via {event_source}' if computed_status == 'revoked' else None,
-        'updated_at': now,
-    }
-    if not existing_v2 or not existing_v2.get('lab_features'):
-        v2_updates['lab_features'] = dict(DEFAULT_ACTIVE_GOLD_FEATURES)
-
-    if accounts_v2 is not None and hasattr(accounts_v2, 'update_one'):
-        res = accounts_v2.update_one({'locket_id': target_locket_id}, {'$set': v2_updates}, upsert=True)
-        if hasattr(res, '__await__'):
-            await res
-
-    if accounts_col is not None and hasattr(accounts_col, 'update_one'):
-        v1_updates = {
+        v2_updates: dict[str, Any] = {
+            'schema_version': 2,
+            'account_id': app_user_id,
             'locket_id': target_locket_id,
             'firebase_uid': app_user_id,
+            'uid_verified': server_proof,
             'verification_status': ver_status,
             'verification_method': ver_method,
             'verification_source': ver_source,
             '_server_uid_proof': server_proof,
+            'uid_resolution_status': 'found',
+            'uid_source': 'verified_provider' if server_proof else ((existing_v2 or {}).get('uid_source') or 'payment_subject'),
+            'uid_assurance': uid_assurance,
             'grant_basis': grant_basis,
             'grant_revision': new_rev,
             'status': computed_status,
-            'is_active': computed_status != 'revoked',
+            'product_identifier': product_id,
+            'store_transaction_id': transaction_id,
+            'original_transaction_id': orig_tx,
+            'payment_environment': environment,
+            'payment_store': payment_store,
+            'payment_trust_anchor': trust_anchor,
+            'payment_trust_level': payment_trust_level,
+            'last_payment_event': event_source,
+            'last_payment_event_ms': eff_event_ms,
+            'purchase_date': purchase_dt,
             'expires_date': expires_dt,
             'revoked_at': revoked_dt if computed_status == 'revoked' else None,
+            'revoke_reason': f'Revoked via {event_source}' if computed_status == 'revoked' else None,
             'updated_at': now,
         }
-        res_v1 = accounts_col.update_one({'locket_id': target_locket_id}, {'$set': v1_updates}, upsert=True)
-        if hasattr(res_v1, '__await__'):
-            await res_v1
+        if not existing_v2 or not existing_v2.get('lab_features'):
+            v2_updates['lab_features'] = dict(DEFAULT_ACTIVE_GOLD_FEATURES)
 
-    if entitlements is not None and hasattr(entitlements, 'update_one'):
-        ent_doc = {
-            'account_id': app_user_id,
+        if accounts_v2 is not None and hasattr(accounts_v2, 'update_one'):
+            res = accounts_v2.update_one({'locket_id': target_locket_id}, {'$set': v2_updates}, upsert=True, **options)
+            if hasattr(res, '__await__'):
+                await res
+
+        if accounts_col is not None and hasattr(accounts_col, 'update_one'):
+            v1_updates = {
+                'locket_id': target_locket_id,
+                'firebase_uid': app_user_id,
+                'verification_status': ver_status,
+                'verification_method': ver_method,
+                'verification_source': ver_source,
+                '_server_uid_proof': server_proof,
+                'grant_basis': grant_basis,
+                'grant_revision': new_rev,
+                'status': computed_status,
+                'is_active': computed_status != 'revoked',
+                'expires_date': expires_dt,
+                'revoked_at': revoked_dt if computed_status == 'revoked' else None,
+                'updated_at': now,
+            }
+            res_v1 = accounts_col.update_one({'locket_id': target_locket_id}, {'$set': v1_updates}, upsert=True, **options)
+            if hasattr(res_v1, '__await__'):
+                await res_v1
+
+        if entitlements is not None and hasattr(entitlements, 'update_one'):
+            ent_doc = {
+                'account_id': app_user_id,
+                'locket_id': target_locket_id,
+                'entitlement_key': 'Gold',
+                'product_identifier': v2_updates['product_identifier'],
+                'store_transaction_id': transaction_id,
+                'original_transaction_id': orig_tx,
+                'payment_environment': environment,
+                'payment_store': payment_store,
+                'payment_trust_anchor': trust_anchor,
+                'payment_trust_level': payment_trust_level,
+                'status': computed_status,
+                'grant_basis': grant_basis,
+                'grant_revision': new_rev,
+                'purchase_date': purchase_dt,
+                'expires_date': expires_dt,
+                'revoked_at': revoked_dt if computed_status == 'revoked' else None,
+                'updated_at': now,
+            }
+            res_ent = entitlements.update_one(
+                {'account_id': app_user_id, 'entitlement_key': 'Gold'},
+                {'$set': ent_doc},
+                upsert=True, **options,
+            )
+            if hasattr(res_ent, '__await__'):
+                await res_ent
+
+        result = {
             'locket_id': target_locket_id,
-            'entitlement_key': 'Gold',
+            'firebase_uid': app_user_id,
+            'status': computed_status,
             'product_identifier': v2_updates['product_identifier'],
             'store_transaction_id': transaction_id,
             'original_transaction_id': orig_tx,
             'payment_environment': environment,
+            'payment_store': payment_store,
             'payment_trust_anchor': trust_anchor,
             'payment_trust_level': payment_trust_level,
-            'status': computed_status,
+            'uid_assurance': uid_assurance,
             'grant_basis': grant_basis,
             'grant_revision': new_rev,
-            'purchase_date': purchase_dt,
-            'expires_date': expires_dt,
-            'revoked_at': revoked_dt if computed_status == 'revoked' else None,
-            'updated_at': now,
+            'purchase_date': purchase_dt.isoformat().replace('+00:00', 'Z'),
+            'expires_date': expires_dt.isoformat().replace('+00:00', 'Z'),
+            'revoked_at': revoked_dt.isoformat().replace('+00:00', 'Z') if revoked_dt else None,
         }
-        res_ent = entitlements.update_one(
-            {'account_id': app_user_id, 'entitlement_key': 'Gold'},
-            {'$set': ent_doc},
-            upsert=True,
-        )
-        if hasattr(res_ent, '__await__'):
-            await res_ent
 
-    return {
-        'locket_id': target_locket_id,
-        'firebase_uid': app_user_id,
-        'status': computed_status,
-        'product_identifier': v2_updates['product_identifier'],
-        'store_transaction_id': transaction_id,
-        'original_transaction_id': orig_tx,
-        'payment_environment': environment,
-        'payment_trust_anchor': trust_anchor,
-        'payment_trust_level': payment_trust_level,
-        'uid_assurance': uid_assurance,
-        'grant_basis': grant_basis,
-        'grant_revision': new_rev,
-        'purchase_date': purchase_dt.isoformat().replace('+00:00', 'Z'),
-        'expires_date': expires_dt.isoformat().replace('+00:00', 'Z'),
-        'revoked_at': revoked_dt.isoformat().replace('+00:00', 'Z') if revoked_dt else None,
-    }
+        if event_id:
+            await state.payment_events.insert_one({'_id': event_id, 'fingerprint': event_fingerprint,
+                                                   'result': result}, **options)
+        return result

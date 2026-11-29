@@ -67,6 +67,8 @@ def prompt28_env(monkeypatch, tmp_path):
     monkeypatch.setenv('ROOT_CA_PATH', str(ca_pem_path))
     monkeypatch.setenv('ROOT_CA_PEM', '')
     monkeypatch.setenv('SUBSCRIBER_API_TOKEN', service_token)
+    webhook_token = secrets.token_urlsafe(40)
+    monkeypatch.setenv('REVENUECAT_WEBHOOK_TOKEN', webhook_token)
     monkeypatch.setenv('ALLOW_ADMIN_PUBLIC_UID_GRANT', 'true')
     get_settings.cache_clear()
 
@@ -153,6 +155,11 @@ def prompt28_env(monkeypatch, tmp_path):
 
     class MemEntitlements:
         async def find_one(self, q, projection=None):
+            if '$or' in q and isinstance(q.get('account_id'), dict):
+                candidates = q['$or'][0]['store_transaction_id']['$in']
+                return next((doc for doc in ent_store.values() if doc['account_id'] != q['account_id']['$ne']
+                             and (doc.get('store_transaction_id') in candidates
+                                  or doc.get('original_transaction_id') in candidates)), None)
             key = (q.get('account_id'), q.get('entitlement_key', 'Gold'))
             d = ent_store.get(key)
             return d.copy() if d else None
@@ -259,6 +266,7 @@ def prompt28_env(monkeypatch, tmp_path):
 
     app.dependency_overrides[get_accounts] = lambda: mem_v1
     app.state.admins = admins
+    app.state.test_results = AsyncMock()
     app.state.sessions = sessions
     app.state.login_limits = login_limits
     app.state.accounts = mem_v1
@@ -287,6 +295,7 @@ def prompt28_env(monkeypatch, tmp_path):
         'profile_versions_store': profile_versions_store,
         'admin_headers': admin_headers,
         'service_headers': service_headers,
+        'webhook_headers': {'Authorization': 'Bearer ' + webhook_token},
         'ca_info': ca_info,
         'ca_pem_path': ca_pem_path,
     }
@@ -780,11 +789,11 @@ def test_cryptography_pre42_legacy_not_valid_before_compatibility():
     assert chain_check['valid'] is True
 
 
-def test_prompt28_gold_interactive_catalog_invite_activation_and_customization(prompt28_env):
+def test_prompt28_gold_interactive_catalog_invite_activation_and_customization(prompt28_env, monkeypatch):
     """
     Verify interactive Locket Gold web features modeled on `amlongtruc-source`:
     - `GET /api/gold/catalog` returns Gold packages (`LIFETIME`, `1_YEAR`, `1_MONTH`), widget frames, and 16 gradient caption palettes.
-    - `POST /api/gold/activate` activates Gold with default Invite Code `COC-CON6EMEYG`, resolves 28-char Firebase UID,
+    - `POST /api/gold/activate` activates Lab Gold with an admin-issued invite, resolves 28-char Firebase UID,
       and grants full 60s Gold features in MongoDB SSOT.
     - `POST /api/gold/customize` saves Widget Frame and Gradient Caption style for the active Gold account.
     - `GET /api/gold/status` and `GET /v1/subscribers/{uid}` reflect the active Gold package, 60s features, widget frame, and caption.
@@ -809,6 +818,25 @@ def test_prompt28_gold_interactive_catalog_invite_activation_and_customization(p
     assert len(cat['frames']) == 8
     assert len(cat['caption_palettes']) == 16
 
+    from contextlib import asynccontextmanager
+    from app.routers import management
+    invite_docs = {}
+    invites = AsyncMock()
+    invites.insert_one.side_effect = lambda doc: invite_docs.update({doc['code']: doc})
+    invites.delete_one.side_effect = lambda q: invite_docs.pop(q['code'], None)
+    invites.find_one.side_effect = lambda q, projection: invite_docs.get(q['code'])
+    invites.find = MagicMock()
+    invites.find.return_value.to_list = AsyncMock(side_effect=lambda **kw: list(invite_docs.values()))
+    invites.find_one_and_update.return_value = {'used_count': 1, 'max_uses': 1}
+    app.state.invites = invites
+
+    @asynccontextmanager
+    async def test_session(request):
+        yield {'session': object()}
+    monkeypatch.setattr(management, 'account_write_options', test_session)
+    issued = http.post('/admin/invites', headers=admin_headers, json={'code': 'AUDIT-ONE', 'max_uses': 1})
+    assert issued.status_code == 200, issued.text
+    assert 'default_invite_hint' not in cat
     # Reject invalid invite code
     bad_act = http.post('/api/gold/activate', json={
         'username': 'vt.l',
@@ -817,11 +845,11 @@ def test_prompt28_gold_interactive_catalog_invite_activation_and_customization(p
     })
     assert bad_act.status_code == 403
 
-    # Activate with default invite code COC-CON6EMEYG
+    # Redeem the admin-issued invite
     act_res = http.post('/api/gold/activate', json={
         'username': 'vt.l',
         'package_code': 'LIFETIME',
-        'invite_code': 'COC-CON6EMEYG',
+        'invite_code': 'AUDIT-ONE',
     })
     assert act_res.status_code == 200, act_res.text
     act_body = act_res.json()
@@ -830,7 +858,8 @@ def test_prompt28_gold_interactive_catalog_invite_activation_and_customization(p
     assert act_body['gold_features']['max_video_duration_seconds'] == 60
 
     # Customize widget frame and gradient caption
-    cust_res = http.post('/api/gold/customize', json={
+    assert http.post('/api/gold/customize', json={'username': 'vt.l', 'frame_id': 'frame_sukuna'}).status_code == 401
+    cust_res = http.post('/api/gold/customize', headers=service_headers, json={
         'username': 'vt.l',
         'frame_id': 'frame_sukuna',
         'caption_text': 'Siêu cấp bá khí',
@@ -993,6 +1022,29 @@ def test_prompt28_storekit2_sandbox_jws_payment_restore_webhook_and_lifecycle(pr
     service_headers = prompt28_env['service_headers']
     uid = 'juNBPjHxRYeYXtMzPIy0YSjzIL83'
 
+    state = prompt28_env['app'].state
+    bindings, events = {}, {}
+    def bind(q, update, upsert):
+        from pymongo.errors import DuplicateKeyError
+        if bindings.setdefault(q['_id'], q['app_user_id']) != q['app_user_id']:
+            raise DuplicateKeyError('duplicate')
+    signer_docs = {}
+    state.lab_signers = AsyncMock()
+    state.lab_signers.update_one.side_effect = lambda q, u, **kw: signer_docs.setdefault(q['_id'], u['$setOnInsert'])
+    state.lab_signers.find_one.side_effect = lambda q: signer_docs.get(q['_id'])
+    state.payment_transactions = AsyncMock()
+    state.payment_transactions.update_one.side_effect = bind
+    state.payment_events = AsyncMock()
+    state.payment_events.find_one.side_effect = lambda q: events.get(q['_id'])
+    state.payment_events.insert_one.side_effect = lambda doc: events.update({doc['_id']: doc})
+    webhook_headers = prompt28_env['webhook_headers']
+    def event_data(event_type, event_id, event_ms):
+        expiry = event_ms - 1 if event_type == 'EXPIRATION' else event_ms + 500000
+        return {'id': event_id, 'type': event_type, 'environment': 'SANDBOX', 'app_user_id': uid,
+                'product_id': 'com.locket.gold.yearly', 'transaction_id': 'rc-test-period',
+                'original_transaction_id': 'rc-test-original', 'event_timestamp_ms': event_ms,
+                'purchased_at_ms': event_ms - 10000, 'expiration_at_ms': expiry}
+
     # 1. Mint StoreKit 2 Sandbox JWS (Purchase)
     mint_res = http.post(
         '/api/lab/storekit/sandbox-transaction',
@@ -1035,8 +1087,8 @@ def test_prompt28_storekit2_sandbox_jws_payment_restore_webhook_and_lifecycle(pr
     # 5. RevenueCat Webhook: EXPIRATION -> status becomes expired (fail-closed)
     wh_exp = http.post(
         '/api/webhooks/revenuecat',
-        headers=service_headers,
-        json={'event': {'type': 'EXPIRATION', 'app_user_id': uid, 'product_id': 'com.locket.gold.yearly', 'environment': 'SANDBOX'}},
+        headers=webhook_headers,
+        json={'event': event_data('EXPIRATION', 'expiry', int(datetime.now(timezone.utc).timestamp()*1000))},
     )
     assert wh_exp.status_code == 200
     assert wh_exp.json()['synced']['status'] == 'expired'
@@ -1047,8 +1099,8 @@ def test_prompt28_storekit2_sandbox_jws_payment_restore_webhook_and_lifecycle(pr
     # 6. RevenueCat Webhook: RENEWAL -> status becomes active again
     wh_ren = http.post(
         '/api/webhooks/revenuecat',
-        headers=service_headers,
-        json={'event': {'type': 'RENEWAL', 'app_user_id': uid, 'product_id': 'com.locket.gold.yearly', 'environment': 'SANDBOX'}},
+        headers=webhook_headers,
+        json={'event': event_data('RENEWAL', 'renewal', int(datetime.now(timezone.utc).timestamp()*1000))},
     )
     assert wh_ren.status_code == 200
     assert wh_ren.json()['synced']['status'] == 'active'
@@ -1078,6 +1130,8 @@ def test_prompt28_storekit2_sandbox_jws_payment_restore_webhook_and_lifecycle(pr
     assert v2_doc is not None
     assert v2_doc['payment_trust_level'] == 'lab_simulated_jws'
     assert v2_doc['payment_trust_anchor'] == 'lab_internal_sandbox_key'
+    assert v2_doc['grant_basis'] == 'verified_payment'
+    assert v2_doc['uid_assurance'] == 'none'
     assert v2_doc['_server_uid_proof'] is False
     assert v2_doc['verification_status'] == 'unverified_uid'
 
@@ -1129,16 +1183,16 @@ def test_prompt28_storekit2_sandbox_jws_payment_restore_webhook_and_lifecycle(pr
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000) + 5000
     wh_idem1 = http.post(
         '/api/webhooks/revenuecat',
-        headers=service_headers,
-        json={'event': {'id': 'evt_unique_001', 'type': 'RENEWAL', 'app_user_id': uid, 'event_timestamp_ms': now_ms}},
+        headers=webhook_headers,
+        json={'event': event_data('RENEWAL', 'evt_unique_001', now_ms)},
     )
     assert wh_idem1.status_code == 200
     rev_after_1 = wh_idem1.json()['synced']['grant_revision']
 
     wh_idem2 = http.post(
         '/api/webhooks/revenuecat',
-        headers=service_headers,
-        json={'event': {'id': 'evt_unique_001', 'type': 'RENEWAL', 'app_user_id': uid, 'event_timestamp_ms': now_ms}},
+        headers=webhook_headers,
+        json={'event': event_data('RENEWAL', 'evt_unique_001', now_ms)},
     )
     assert wh_idem2.status_code == 200
     assert wh_idem2.json().get('duplicate') is True
@@ -1147,8 +1201,8 @@ def test_prompt28_storekit2_sandbox_jws_payment_restore_webhook_and_lifecycle(pr
     # Stale webhook with older timestamp (`now_ms - 100000`) is rejected with 409
     wh_stale = http.post(
         '/api/webhooks/revenuecat',
-        headers=service_headers,
-        json={'event': {'id': 'evt_stale_002', 'type': 'CANCELLATION', 'app_user_id': uid, 'event_timestamp_ms': now_ms - 100000}},
+        headers=webhook_headers,
+        json={'event': event_data('RENEWAL', 'evt_stale_002', now_ms - 100000)},
     )
     assert wh_stale.status_code == 409
 
@@ -1159,13 +1213,17 @@ def test_prompt28_storekit2_sandbox_jws_payment_restore_webhook_and_lifecycle(pr
         json={'event': {'id': 'evt_forged_003', 'type': 'RENEWAL', 'app_user_id': uid}},
     )
     assert wh_unauth.status_code == 403
+    assert http.get(f'/v1/subscribers/{uid}', headers={'Authorization': 'Bearer appl_public12345'}).status_code == 401
+    malformed = event_data('RENEWAL', 'missing-expiry', now_ms)
+    del malformed['expiration_at_ms']
+    assert http.post('/api/webhooks/revenuecat', headers=webhook_headers, json={'event': malformed}).status_code == 422
+    assert http.post('/api/webhooks/revenuecat', headers=service_headers, json={'event': malformed}).status_code == 403
 
 
-
-
-
-
-
-
-
-
+def test_real_app_verdict_requires_device_evidence(prompt28_env):
+    http = prompt28_env['http']
+    headers = prompt28_env['admin_headers']
+    result = {'scenario': 'Widget on iPhone', 'observed_client_state': 'Lab API active',
+              'verdict': 'VERIFIED', 'ui_gold_displayed': True, 'mock_entitlement_active': True}
+    response = http.post('/admin/test-results', headers=headers, json=result)
+    assert response.status_code == 422

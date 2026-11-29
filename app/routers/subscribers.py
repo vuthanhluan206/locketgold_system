@@ -1,5 +1,8 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import json
 import time
+import secrets
+import hashlib
 from typing import Annotated
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -50,9 +53,11 @@ async def _resolve_account_and_build_response(
     payload = subscriber_response(account_id, eff_account, now)
     latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
 
+    rev_num = eff_account.get('grant_revision', 0) if isinstance(eff_account, dict) else 0
     resp_headers = {
         'X-Lab-Entitlement-Status': status,
         'X-Lab-Entitlement-State': state_label,
+        'X-RevenueCat-ETag': f'"{account_id}:{status}:r{rev_num}"',
     }
 
     lab_requests = getattr(request.app.state, 'lab_requests', None)
@@ -111,13 +116,11 @@ async def subscriber_receipts(request: Request, accounts: Accounts):
       (`active`, `expired`, or `revoked`) into the MongoDB Single Source of Truth.
     - Supports `is_restore: true` (Restore Purchases) and evaluates `app_user_id` against MongoDB SSOT.
     """
-    from datetime import timedelta
-    import json
     import re
     from ..models import ACCOUNT_ID_REGEX
     from ..services.payment_service import (
         apply_verified_payment_state_to_ssot,
-        get_or_create_sandbox_storekit_key,
+        receipt_lab_public_key,
         verify_storekit2_sandbox_jws,
     )
 
@@ -147,12 +150,13 @@ async def subscriber_receipts(request: Request, accounts: Accounts):
 
     jws_payload = None
     if jws_candidate:
-        sk_key = get_or_create_sandbox_storekit_key(request.app.state)
+        if get_settings().app_env == 'production':
+            raise HTTPException(403, 'Lab transaction verification is disabled in production')
         trusted_root_ca = getattr(request.app.state, 'storekit_trusted_root_ca', None)
         try:
             jws_payload = verify_storekit2_sandbox_jws(
                 jws_candidate,
-                trusted_public_key=sk_key.public_key(),
+                trusted_public_key=await receipt_lab_public_key(request.app.state, jws_candidate),
                 trusted_root_ca_cert=trusted_root_ca,
             )
         except ValueError as exc:
@@ -190,7 +194,7 @@ async def subscriber_receipts(request: Request, accounts: Accounts):
             raise HTTPException(403, 'Device token is not authorized to query receipts for another account')
 
     if isinstance(jws_payload, dict):
-        jws_uid = str(jws_payload.get('app_user_id') or jws_payload.get('appAccountToken') or candidate_id).strip()
+        jws_uid = str(jws_payload.get('app_user_id') or jws_payload.get('appAccountToken') or '').strip()
         if jws_uid != candidate_id:
             raise HTTPException(422, 'StoreKit 2 JWS appAccountToken does not match requested app_user_id')
         p_ms = int(jws_payload['purchaseDate'])
@@ -212,6 +216,8 @@ async def subscriber_receipts(request: Request, accounts: Accounts):
             trust_anchor=str(jws_payload.get('_trust_anchor') or 'lab_internal_sandbox_key'),
             payment_trust_level=str(jws_payload.get('_payment_trust_level') or 'lab_simulated_jws'),
             event_timestamp_ms=int(s_ms) if s_ms is not None else None,
+            event_id='receipt:' + hashlib.sha256(json.dumps(jws_payload, sort_keys=True).encode()).hexdigest(),
+            event_fingerprint=jws_uid,
         )
 
     resp = await _resolve_account_and_build_response(
@@ -234,23 +240,34 @@ async def create_storekit2_sandbox_transaction(request: Request, accounts: Accou
     Generate an ES256-signed StoreKit 2 Sandbox/Xcode JWS transaction for authorized payment & subscription lifecycle testing:
     Supports `action`: `'purchase'`, `'renew'`, `'expire'`, `'revoke'`.
     """
-    from datetime import timedelta
-    import json
     from ..services.payment_service import (
         get_or_create_sandbox_storekit_key,
+        lab_public_key_der,
         sign_storekit2_sandbox_jws,
     )
 
+    if get_settings().app_env == 'production':
+        raise HTTPException(403, 'Lab transaction issuance is disabled in production')
     if getattr(request.state, 'caller_kind', None) not in {'admin_session', 'service_token'}:
         raise HTTPException(403, 'Sandbox StoreKit transaction minting requires admin session or service token')
 
-    raw_body = await request.body()
-    body = json.loads(raw_body.decode('utf-8')) if raw_body else {}
+    try:
+        body = await request.json()
+    except (ValueError, UnicodeError) as exc:
+        raise HTTPException(422, 'Invalid JSON') from exc
+    if not isinstance(body, dict):
+        raise HTTPException(422, 'Expected a transaction object')
     app_user_id = str(body.get('app_user_id') or body.get('firebase_uid') or '').strip()
     product_id = str(body.get('product_id') or 'com.locket.gold.yearly').strip()
     action = str(body.get('action') or 'purchase').strip().lower()
-    environment = 'Xcode' if str(body.get('environment') or '').strip() == 'Xcode' else 'Sandbox'
-    duration_days = int(body.get('duration_days') or 365)
+    from ..services.payment_service import SUPPORTED_GOLD_PRODUCTS
+    from ..services.entitlement_service import FIREBASE_UID_RE
+    environment = body.get('environment', 'Sandbox')
+    duration_days = body.get('duration_days', 365)
+    if (not FIREBASE_UID_RE.fullmatch(app_user_id) or product_id not in SUPPORTED_GOLD_PRODUCTS
+            or action not in ('purchase', 'renew', 'expire', 'revoke') or environment not in ('Sandbox', 'Xcode')
+            or type(duration_days) is not int or not 1 <= duration_days <= 3650):
+        raise HTTPException(422, 'Invalid Lab transaction parameters')
 
     now = datetime.now(timezone.utc)
     if action == 'expire':
@@ -267,6 +284,9 @@ async def create_storekit2_sandbox_transaction(request: Request, accounts: Accou
         revoked_dt = None
 
     sk_key = get_or_create_sandbox_storekit_key(request.app.state)
+    der = lab_public_key_der(sk_key.public_key())
+    kid = hashlib.sha256(der).hexdigest()[:16]
+    await request.app.state.lab_signers.update_one({'_id': kid}, {'$setOnInsert': {'public_key': der}}, upsert=True)
     jws_token, payload = sign_storekit2_sandbox_jws(
         sk_key,
         app_user_id=app_user_id,
@@ -284,21 +304,23 @@ async def create_storekit2_sandbox_transaction(request: Request, accounts: Accou
     }
 
 
-@router.post('/api/webhooks/revenuecat', dependencies=[Depends(require_subscriber_access)])
+@router.post('/api/webhooks/revenuecat')
 async def revenuecat_server_webhook(request: Request, accounts: Accounts):
     """
     Authenticated RevenueCat Server-to-Server Webhook receiver for synchronizing subscription lifecycle events:
     `INITIAL_PURCHASE`, `RENEWAL`, `UNCANCELLATION`, `EXPIRATION`, `CANCELLATION`, `BILLING_ISSUE`.
     """
-    from datetime import timedelta
-    import json
     from ..services.payment_service import (
-        _get_webhook_event_registry,
         apply_verified_payment_state_to_ssot,
     )
 
-    if getattr(request.state, 'caller_kind', None) not in {'admin_session', 'service_token'}:
-        raise HTTPException(403, 'RevenueCat server webhook requires service token or admin authorization')
+    settings = get_settings()
+    credential = settings.revenuecat_webhook_token
+    if credential is None:
+        raise HTTPException(503, 'RevenueCat webhook is not configured')
+    if not secrets.compare_digest(request.headers.get('authorization', '').encode(),
+                                  ('Bearer ' + credential.get_secret_value()).encode()):
+        raise HTTPException(403, 'Invalid webhook authorization')
 
     started = time.perf_counter()
     raw_body = await request.body()
@@ -307,7 +329,7 @@ async def revenuecat_server_webhook(request: Request, accounts: Accounts):
     except Exception as exc:
         raise HTTPException(400, 'Malformed webhook JSON payload') from exc
 
-    event = body.get('event') if isinstance(body.get('event'), dict) else body
+    event = body.get('event') if isinstance(body, dict) else None
     if not isinstance(event, dict):
         raise HTTPException(422, 'Missing RevenueCat event object')
 
@@ -316,37 +338,45 @@ async def revenuecat_server_webhook(request: Request, accounts: Accounts):
     if event_type not in valid_types:
         raise HTTPException(422, f"Unsupported RevenueCat webhook event type '{event_type}'")
 
-    explicit_event_id = str(event.get('id') or '').strip()
-    wh_reg = _get_webhook_event_registry(request.app.state)
-    if explicit_event_id and explicit_event_id in wh_reg:
-        return {
-            'received': True,
-            'duplicate': True,
-            'event_id': explicit_event_id,
-            'event_type': event_type,
-            'synced': wh_reg[explicit_event_id],
-        }
-
+    explicit_event_id = event.get('id')
+    from ..services.payment_service import SUPPORTED_GOLD_PRODUCTS
+    if (not isinstance(explicit_event_id, str) or not explicit_event_id.strip()
+            or not isinstance(event.get('product_id'), str) or event['product_id'] not in SUPPORTED_GOLD_PRODUCTS):
+        raise HTTPException(422, 'Expected event ID and a configured Gold product')
+    expected_env = 'PRODUCTION' if settings.app_env == 'production' else 'SANDBOX'
+    if event.get('environment') != expected_env:
+        raise HTTPException(422, 'Webhook environment mismatch')
+    if settings.app_env == 'production' and not (settings.revenuecat_app_id and settings.revenuecat_gold_entitlement_id):
+        raise HTTPException(503, 'Production webhook requires an owned app and entitlement ID')
+    if settings.revenuecat_app_id and event.get('app_id') != settings.revenuecat_app_id:
+        raise HTTPException(422, 'Webhook application mismatch')
+    if settings.revenuecat_gold_entitlement_id and (
+        not isinstance(event.get('entitlement_ids'), list)
+        or settings.revenuecat_gold_entitlement_id not in event['entitlement_ids']
+    ):
+        raise HTTPException(422, 'Webhook entitlement mismatch')
+    for key in ('transaction_id', 'original_transaction_id'):
+        if not isinstance(event.get(key), str) or not event[key].strip():
+            raise HTTPException(422, 'Missing transaction identity')
+    if event_type in {'CANCELLATION', 'BILLING_ISSUE'}:
+        # Auto-renewal/billing changes alone cannot establish entitlement or a refund.
+        return {'received': True, 'event_type': event_type, 'entitlement_changed': False}
+    for key in ('event_timestamp_ms', 'purchased_at_ms', 'expiration_at_ms'):
+        if type(event.get(key)) is not int or not 0 < event[key] <= 253402300799000:
+            raise HTTPException(422, f'Missing or invalid {key}')
+    if event_type == 'EXPIRATION' and event['expiration_at_ms'] > int(time.time() * 1000):
+        raise HTTPException(422, 'Expiration timestamp is in the future')
     app_user_id = str(event.get('app_user_id') or event.get('original_app_user_id') or '').strip()
-    product_id = str(event.get('product_id') or 'com.locket.gold.yearly').strip()
-    tx_id = str(event.get('transaction_id') or explicit_event_id or f'rc_{uuid4().hex[:12]}').strip()
-    orig_tx_id = str(event.get('original_transaction_id') or tx_id).strip()
-    env_raw = str(event.get('environment') or 'SANDBOX').strip().upper()
-    environment = 'Sandbox' if env_raw == 'SANDBOX' else 'Production'
-
+    product_id = event['product_id']
+    tx_id = event['transaction_id'].strip()
+    orig_tx_id = event['original_transaction_id'].strip()
+    environment = 'Sandbox' if expected_env == 'SANDBOX' else 'Production'
     now = datetime.now(timezone.utc)
-    p_ms = event.get('purchased_at_ms')
-    e_ms = event.get('expiration_at_ms')
-    evt_ts_ms = event.get('event_timestamp_ms')
-    purchase_dt = datetime.fromtimestamp(int(p_ms) / 1000.0, tz=timezone.utc) if p_ms else now
-    if e_ms:
-        expires_dt = datetime.fromtimestamp(int(e_ms) / 1000.0, tz=timezone.utc)
-    elif event_type == 'EXPIRATION':
-        expires_dt = now - timedelta(seconds=10)
-    else:
-        expires_dt = now + timedelta(days=365)
-
-    revoked_dt = now if event_type == 'CANCELLATION' else None
+    evt_ts_ms = event['event_timestamp_ms']
+    if event['expiration_at_ms'] < event['purchased_at_ms']:
+        raise HTTPException(422, 'Expiration precedes purchase')
+    purchase_dt = datetime.fromtimestamp(event['purchased_at_ms'] / 1000, tz=timezone.utc)
+    expires_dt = datetime.fromtimestamp(event['expiration_at_ms'] / 1000, tz=timezone.utc)
 
     synced = await apply_verified_payment_state_to_ssot(
         request,
@@ -357,15 +387,18 @@ async def revenuecat_server_webhook(request: Request, accounts: Accounts):
         original_transaction_id=orig_tx_id,
         purchase_dt=purchase_dt,
         expires_dt=expires_dt,
-        revoked_dt=revoked_dt,
+        revoked_dt=None,
         environment=environment,
         event_source=f'REVENUECAT_WEBHOOK_{event_type}',
         trust_anchor='revenuecat_webhook_token',
         payment_trust_level='webhook_authenticated',
-        event_timestamp_ms=int(evt_ts_ms) if evt_ts_ms is not None else None,
+        event_timestamp_ms=evt_ts_ms,
+        payment_store=str(event.get('store') or 'unknown').lower(),
+        event_id='rc:' + explicit_event_id,
+        event_fingerprint=hashlib.sha256(json.dumps(event, sort_keys=True).encode()).hexdigest(),
     )
-    if explicit_event_id:
-        wh_reg[explicit_event_id] = synced
+    if synced.pop('_duplicate', False):
+        return {'received': True, 'duplicate': True, 'event_id': explicit_event_id, 'event_type': event_type, 'synced': synced}
     latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
 
     lab_requests = getattr(request.app.state, 'lab_requests', None)
@@ -404,8 +437,7 @@ async def lab_echo_inspect(request: Request):
     parsed_body = {}
     if raw_body:
         try:
-            import json
-            parsed_body = json.loads(raw_body.decode('utf-8'))
+                    parsed_body = json.loads(raw_body.decode('utf-8'))
         except Exception:
             parsed_body = {'raw_length': len(raw_body)}
 

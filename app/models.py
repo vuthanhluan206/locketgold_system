@@ -35,7 +35,7 @@ IdentityResolutionStatus = Literal[
     'unverified',
 ]
 UidResolutionStatus = Literal['found', 'not_found', 'lookup_error', 'conflict', 'pending']
-UidSource = Literal['public_share_link', 'verified_provider', 'verified_cache', 'admin_manual_input', 'none']
+UidSource = Literal['payment_subject', 'public_share_link', 'verified_provider', 'verified_cache', 'admin_manual_input', 'none']
 UidAssurance = Literal['public_derived', 'independently_verified', 'unverified_manual', 'none']
 GrantBasis = Literal['independently_verified', 'admin_authorized_public_uid', 'none']
 AccountResultCode = Literal[
@@ -64,6 +64,18 @@ def normalize_expiry(value) -> datetime:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError('expires_date must be a date or a datetime with timezone')
     return value.astimezone(timezone.utc)
+
+
+def has_verified_payment(record: dict) -> bool:
+    return (
+        record.get('grant_basis') == 'verified_payment'
+        and bool(record.get('store_transaction_id'))
+        and (record.get('payment_trust_anchor'), record.get('payment_trust_level')) in {
+            ('lab_internal_sandbox_key', 'lab_simulated_jws'),
+            ('x5c_pinned_root_ca', 'x5c_chain_verified'),
+            ('revenuecat_webhook_token', 'webhook_authenticated'),
+        }
+    )
 
 
 def compute_entitlement_status(account: dict | None, now: datetime | None = None) -> tuple[EntitlementStatus, datetime | None]:
@@ -131,7 +143,7 @@ def compute_entitlement_status(account: dict | None, now: datetime | None = None
             and len(fb_val.strip()) == 28
             and fb_val.strip().isalnum()
         )
-        if not (is_indep_verified or is_admin_public_grant):
+        if not (is_indep_verified or is_admin_public_grant or has_verified_payment(account)):
             return 'pending', eff_expiry
 
     return 'active', eff_expiry
@@ -388,6 +400,8 @@ class TestResultInput(BaseModel):
     ui_gold_displayed: bool = False
     functional_gold_authorized: bool = False
     blocker_reason: str | None = Field(default=None, max_length=512)
+    evidence_source: Literal['backend_lab', 'authorized_ios_build', 'official_subscription'] = 'backend_lab'
+    evidence_reference: str | None = Field(default=None, min_length=1, max_length=512)
     observed_client_state: str = Field(min_length=1, max_length=512)
     verdict: Literal['VERIFIED', 'PARTIALLY_VERIFIED', 'NOT_VERIFIED', 'FAILED', 'BLOCKED'] = 'NOT_VERIFIED'
 
@@ -399,10 +413,14 @@ def subscriber_response(account_id: str, account: dict | None, now: datetime | N
     active = (status == 'active' and expiry is not None)
     entitlement_expires = expiry.isoformat().replace('+00:00', 'Z') if active and expiry else None
 
-    product_id = "com.locket.gold.yearly"
+    record = account or {}
+    trust_level = record.get('payment_trust_level')
+    transaction_id = record.get('store_transaction_id')
+    has_transaction = bool(transaction_id and trust_level in {'lab_simulated_jws', 'x5c_chain_verified', 'webhook_authenticated'})
+    product_id = record.get('product_identifier') or 'lab_gold'
     now_str = now.isoformat().replace('+00:00', 'Z')
-    purchase_str = "2026-01-01T00:00:00Z"
-    if isinstance(account, dict) and isinstance(account.get('purchase_date'), datetime):
+    purchase_str = None
+    if has_transaction and isinstance(record.get('purchase_date'), datetime):
         purchase_str = account['purchase_date'].astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
 
     grace_str = None
@@ -423,47 +441,24 @@ def subscriber_response(account_id: str, account: dict | None, now: datetime | N
         'original_purchase_date': purchase_str,
     } if active else None
 
-    locket_entitlement = {
-        'expires_date': entitlement_expires,
-        'grace_period_expires_date': grace_str,
-        'product_identifier': 'locket_1600_1y',
-        'purchase_date': purchase_str,
-        'original_purchase_date': purchase_str,
-    } if active else None
-
-    def _build_sub(name: str) -> dict:
-        return {
-            'auto_resume_date': None,
-            'billing_issues_detected_at': None,
-            'display_name': name,
+    subscriptions = {}
+    if active and has_transaction:
+        subscriptions[product_id] = {
             'expires_date': entitlement_expires,
-            'grace_period_expires_date': grace_str,
-            'is_sandbox': False,
-            'original_purchase_date': purchase_str,
             'purchase_date': purchase_str,
-            'ownership_type': 'PURCHASED',
-            'period_type': 'normal',
-            'price': {'amount': 399000, 'currency': 'VND'},
-            'refunded_at': None,
-            'store': 'app_store',
-            'store_transaction_id': '490003094202846',
-            'unsubscribe_detected_at': None,
+            'is_sandbox': record.get('payment_environment') != 'Production',
+            'store': record.get('payment_store') or 'lab',
+            'store_transaction_id': transaction_id,
         }
-
-    subscriptions = {
-        product_id: _build_sub(product_id),
-        'locket_1600_1y': _build_sub('locket_1600_1y'),
-        'locket_gold_annual': _build_sub('locket_gold_annual'),
-    } if active else {}
 
     subscriber_attributes = {
         '$badge': {'value': 'locket_gold', 'updated_at_ms': now_ms},
         'profile_badge': {'value': 'locket_gold', 'updated_at_ms': now_ms},
         'gold_badge': {'value': 'true', 'updated_at_ms': now_ms},
-        'gold_since': {'value': purchase_str, 'updated_at_ms': now_ms},
-        '$gold_since': {'value': purchase_str, 'updated_at_ms': now_ms},
-        'gold_member_since': {'value': purchase_str, 'updated_at_ms': now_ms},
     } if active else {}
+    if active and purchase_str:
+        for name in ('gold_since', '$gold_since', 'gold_member_since'):
+            subscriber_attributes[name] = {'value': purchase_str, 'updated_at_ms': now_ms}
     if active and isinstance(account, dict):
         wf = account.get('widget_frame')
         if isinstance(wf, dict) and wf.get('frame_id'):
@@ -479,21 +474,21 @@ def subscriber_response(account_id: str, account: dict | None, now: datetime | N
             'aliases': [account_id],
             'app_user_id': account_id,
             'original_app_user_id': account_id,
-            'original_application_version': '4',
+            'original_application_version': None,
             'non_subscriptions': {},
             'other_purchases': {},
             'first_seen': now_str,
             'last_seen': now_str,
             'entitlements': {
                 'Gold': entitlement,
-                'gold': dict(locket_entitlement),
-                'locket_gold': dict(locket_entitlement),
-                'profile_badge': dict(locket_entitlement),
-                'pro': dict(locket_entitlement),
-            } if active and locket_entitlement else {},
+                'gold': dict(entitlement),
+                'locket_gold': dict(entitlement),
+                'profile_badge': dict(entitlement),
+                'pro': dict(entitlement),
+            } if active and entitlement else {},
             'subscriber_attributes': subscriber_attributes,
             'subscriptions': subscriptions,
-            'management_url': 'https://apps.apple.com/account/subscriptions' if active else None,
+            'management_url': None,
             'original_purchase_date': purchase_str,
         },
     }
@@ -505,11 +500,11 @@ GOLD_PACKAGES_CATALOG = [
     {
         'id': 'pkg_lifetime',
         'code': 'LIFETIME',
-        'name': 'Gói Locket Gold Vĩnh Viễn',
+        'name': 'Gói Gold Lab dài hạn',
         'price': 0,
         'original_price': 599000,
-        'duration_days': 3650,
-        'badge': 'VIP Trọn Đời',
+        'duration_days': 9999,
+        'badge': '9.999 ngày',
         'features': [
             'Quay & đăng video khoảnh khắc dài 60 giây',
             'Mở khóa toàn bộ nhãn dán & bộ lọc cao cấp',

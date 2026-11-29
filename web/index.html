@@ -338,6 +338,8 @@
       --gold: #8b6b2d;
       --danger: #b13d46;
       --danger-line: #ecd4d6;
+      --success: #1f8a4c;
+      --success-line: #cfe8d9;
       color-scheme: light;
       background: radial-gradient(ellipse at 15% 0%, var(--halo), transparent 55%), var(--background);
       color: var(--text);
@@ -628,13 +630,13 @@
       background: var(--field);
     }
 
-    .admin td:nth-child(2) {
+    .admin td:nth-child(1) {
       font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
       font-weight: 600;
-      max-width: 180px;
+      max-width: 220px;
     }
 
-    .admin td:nth-child(4) {
+    .admin td:nth-child(3) {
       font-weight: 650;
       white-space: nowrap;
     }
@@ -792,6 +794,8 @@
       --gold: #e3c17e;
       --danger: #ffa6ac;
       --danger-line: #65404a;
+      --success: #6fcf97;
+      --success-line: #2e4a3a;
     }
 
     @media (prefers-color-scheme: dark) {
@@ -808,6 +812,8 @@
         --gold: #e3c17e;
         --danger: #ffa6ac;
         --danger-line: #65404a;
+        --success: #6fcf97;
+        --success-line: #2e4a3a;
       }
     }
 
@@ -1259,18 +1265,10 @@
       border-bottom: 1px solid var(--line);
     }
 
-    .admin #dashboard td:nth-child(2) {
-      width: 32%;
+    .admin #dashboard td:nth-child(1) {
+      width: 40%;
       font-family: inherit;
       font-size: 15px;
-    }
-
-    .admin #dashboard .row-number {
-      width: 64px;
-      min-width: 64px;
-      color: var(--muted);
-      font-size: 14px;
-      font-variant-numeric: tabular-nums;
     }
 
     .admin #dashboard th:last-child {
@@ -1391,6 +1389,175 @@
       border-color: var(--line);
       background: var(--field);
       filter: none;
+    }
+
+    /* Account + UID cell (simplified four-column admin table) */
+    .admin .account-uid-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      overflow-wrap: anywhere;
+      margin-top: 2px;
+    }
+
+    .admin .uid-copy-btn {
+      border: 1px solid var(--line);
+      background: var(--field);
+      color: var(--muted);
+      border-radius: 6px;
+      width: 20px;
+      height: 20px;
+      min-height: 20px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .admin .uid-copy-btn .ui-icon {
+      width: 12px;
+      height: 12px;
+    }
+
+    .admin .uid-copy-btn.is-copied {
+      color: var(--success);
+      border-color: var(--success-line);
+    }
+
+    /* Status badges: backend-driven labels only, never hardcoded in markup */
+    .admin .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--field);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+
+    .admin .status-badge::before {
+      content: '';
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    .admin .status-badge.is-active { color: var(--success); border-color: var(--success-line); }
+    .admin .status-badge.is-active-lab { color: var(--gold); border-color: currentColor; }
+    .admin .status-badge.is-pending { color: var(--muted); }
+    .admin .status-badge.is-expired { color: var(--danger); border-color: var(--danger-line); }
+    .admin .status-badge.is-revoked { color: var(--danger); border-color: var(--danger-line); }
+    .admin .status-badge.is-inactive { color: var(--muted); opacity: .75; }
+
+    /* Compact icon actions with an overflow menu for rarely used operations */
+    .admin .action-icons {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      position: relative;
+    }
+
+    .admin .action-icons button {
+      margin: 0;
+      padding: 7px;
+      width: 32px;
+      height: 32px;
+      min-height: 32px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .admin .action-menu-popover {
+      position: absolute;
+      top: calc(100% + 4px);
+      right: 0;
+      z-index: 20;
+      min-width: 190px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, .18);
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .admin .action-menu-popover button {
+      width: 100%;
+      margin: 0;
+      text-align: left;
+      border: none;
+      background: none;
+      padding: 8px 10px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
+    }
+
+    .admin .action-menu-popover button:hover:not(:disabled) {
+      background: var(--field);
+    }
+
+    .admin .action-menu-popover button.is-danger {
+      color: var(--danger);
+    }
+
+    .admin .account-filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .admin .account-filters select {
+      min-height: 40px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--field);
+      color: var(--text);
+      padding: 0 10px;
+      font-size: 13px;
+    }
+
+    /* Toast-style status/notification banner, success or error */
+    .admin #adminMessage:not(:empty) {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--field);
+    }
+
+    .admin #adminMessage.is-success {
+      color: var(--success);
+      border-color: var(--success-line);
+    }
+
+    .admin #adminMessage.is-error {
+      color: var(--danger);
+      border-color: var(--danger-line);
+    }
+
+    .admin #dashboard tbody tr.is-loading-row td {
+      text-align: center;
+      color: var(--muted);
+      padding: 28px 0;
     }
 
     .admin #dashboard td button:last-child {
@@ -1594,17 +1761,7 @@
         border: 0;
       }
 
-      .admin #dashboard .row-number {
-        width: auto;
-        min-width: 0;
-        font-size: 12px;
-      }
-
-      .admin #dashboard .row-number::before {
-        content: '#';
-      }
-
-      .admin #dashboard td:nth-child(2) {
+      .admin #dashboard td:nth-child(1) {
         width: 100%;
       }
 
@@ -1930,8 +2087,8 @@
         <form id="goldActivateForm">
           <label for="activateUsername">Username Locket cần nâng cấp Gold</label>
           <input id="activateUsername" type="text" placeholder="vd: vt.l hoặc https://locket.cam/vt.l" required maxlength="256" autocomplete="off">
-          <label for="activateInviteCode">Mã mời bạn bè (Invite Code · Mặc định: COC-CON6EMEYG)</label>
-          <input id="activateInviteCode" type="text" value="COC-CON6EMEYG" placeholder="Nhập mã mời từ Admin (VD: COC-CON6EMEYG)" required maxlength="64" autocomplete="off">
+          <label for="activateInviteCode">Mã mời do quản trị viên cấp</label>
+          <input id="activateInviteCode" type="text" placeholder="Nhập mã mời của bạn" required maxlength="64" autocomplete="off">
           <button id="activateGoldBtn" type="submit" class="button gold-btn">👑 Kích Hoạt Locket Gold Miễn Phí</button>
         </form>
         <p id="activateGoldMessage" class="status" role="status" aria-live="polite"></p>
@@ -1947,6 +2104,8 @@
         <form id="goldFrameForm">
           <label for="frameUsername">Username Locket đã kích hoạt Gold</label>
           <input id="frameUsername" type="text" placeholder="vd: vt.l" required maxlength="256" autocomplete="off">
+          <label for="frameDeviceToken">Token thiết bị đã liên kết</label>
+          <input id="frameDeviceToken" type="password" required autocomplete="off">
           <button id="applyFrameBtn" type="submit" class="button gold-btn">🖼️ Áp Dụng Khung Viền Này</button>
         </form>
         <p id="frameApplyMessage" class="status" role="status" aria-live="polite"></p>
@@ -1975,6 +2134,8 @@
           </div>
           <label for="captionUsername">Username Locket đã kích hoạt Gold</label>
           <input id="captionUsername" type="text" placeholder="vd: vt.l" required maxlength="256" autocomplete="off">
+          <label for="captionDeviceToken">Token thiết bị đã liên kết</label>
+          <input id="captionDeviceToken" type="password" required autocomplete="off">
           <button id="applyCaptionBtn" type="submit" class="button gold-btn">🎨 Lưu Caption Màu Cho Tài Khoản</button>
         </form>
         <p id="captionApplyMessage" class="status" role="status" aria-live="polite"></p>
@@ -2156,7 +2317,7 @@
         let selectedPaletteIdx = 0;
         let catalogData = {
           packages: [
-            { code: 'LIFETIME', name: 'Gói Locket Gold Vĩnh Viễn', badge: 'VIP Trọn Đời', duration_days: 3650, features: ['Quay & đăng video dài 60 giây', 'Mở khóa toàn bộ nhãn dán & bộ lọc', 'Đổi khung viền widget & Caption màu'] },
+            { code: 'LIFETIME', name: 'Gói Gold Lab dài hạn', badge: '9.999 ngày', duration_days: 9999, features: ['Quay & đăng video dài 60 giây', 'Mở khóa toàn bộ nhãn dán & bộ lọc', 'Đổi khung viền widget & Caption màu'] },
             { code: '1_YEAR', name: 'Gói Locket Gold 1 Năm', badge: 'Ưu đãi lớn', duration_days: 365, features: ['Quay & đăng video dài 60 giây', 'Tùy biến khung viền & Caption màu', 'Bảo hành 365 ngày'] },
             { code: '1_MONTH', name: 'Gói Locket Gold 1 Tháng', badge: 'Tiết kiệm', duration_days: 30, features: ['Quay & đăng video dài 60 giây', 'Mở khóa nhãn dán & khung viền'] },
           ],
@@ -2345,7 +2506,7 @@
               if (installScopedLabBtn) installScopedLabBtn.href = scopedLabDownloadHref;
               if (installCaCertBtn) installCaCertBtn.href = '/api/lab/ca.cer?format=der';
               await refreshPublicCaState();
-              showLookupResult('👑 Kích hoạt Locket Gold thành công!', data.message + ' Hãy tải cấu hình Root CA + DNS bên dưới để cài lên iPhone.');
+              showLookupResult('Đã kích hoạt Gold trong Lab', data.message + ' Quyền Lab đã được lưu.');
             } catch (e) {
               msg.textContent = 'Lỗi: ' + e.message;
             } finally {
@@ -2366,7 +2527,7 @@
             try {
               const res = await fetch('/api/gold/customize', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + document.getElementById('frameDeviceToken').value.trim() },
                 body: JSON.stringify({ username: uname, frame_id: selectedFrameId }),
               });
               const data = await res.json();
@@ -2393,7 +2554,7 @@
             try {
               const res = await fetch('/api/gold/customize', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + document.getElementById('captionDeviceToken').value.trim() },
                 body: JSON.stringify({
                   username: uname,
                   caption_text: document.getElementById('captionTextInput').value.trim(),
@@ -2549,7 +2710,7 @@
                 <div class="expiry-presets">
                   <button class="secondary" type="button" data-expiry-days="30">+30 Ngày (1 Tháng)</button>
                   <button class="secondary" type="button" data-expiry-days="365">+365 Ngày (1 Năm)</button>
-                  <button class="secondary" type="button" data-expiry-days="3650">Vĩnh Viễn (10 Năm)</button>
+                  <button class="secondary" type="button" data-expiry-days="3650">10 năm</button>
                 </div>
               </div>
             </div>
@@ -2579,7 +2740,6 @@
               <h3 id="directoryTitle">Accounts</h3>
             </div>
             <div class="row">
-              <input id="accountSearch" type="search" placeholder="Search username or UID…" maxlength="128" aria-label="Search accounts">
               <button class="secondary" id="openInvitesPanel" type="button">Invite Codes (Mã Mời)</button>
               <button class="secondary" id="openPkiStatus" type="button">Root CA &amp; Mobileconfig</button>
               <button class="secondary" id="openSystemHealth" type="button">Health &amp; Audit Logs</button>
@@ -2588,13 +2748,29 @@
                 </svg>Add account</button>
             </div>
           </div>
+          <div class="account-filters">
+            <input id="accountSearch" type="search" placeholder="Search by account or UID…" maxlength="128" aria-label="Search by account or UID">
+            <select id="statusFilter" aria-label="Filter by status">
+              <option value="">All statuses</option>
+              <option value="active">Active</option>
+              <option value="active_lab">Active (Lab)</option>
+              <option value="pending">Pending</option>
+              <option value="expired">Expired</option>
+              <option value="revoked">Revoked</option>
+              <option value="inactive">Inactive</option>
+            </select>
+            <select id="sortByExpiry" aria-label="Sort by expiry date">
+              <option value="">Default order</option>
+              <option value="expires_asc">Expires at ↑ (soonest first)</option>
+              <option value="expires_desc">Expires at ↓ (latest first)</option>
+            </select>
+          </div>
           <p class="status" id="adminMessage" role="status" aria-live="polite"></p>
           <div class="scroll">
             <table>
               <thead>
                 <tr>
-                  <th scope="col" aria-label="Row number">No.</th>
-                  <th scope="col">Account</th>
+                  <th scope="col">Account + UID</th>
                   <th scope="col">Expires at</th>
                   <th scope="col">Status</th>
                   <th scope="col">Actions</th>
@@ -2730,11 +2906,64 @@
           }
           return response.status === 204 ? null : response.json();
         }
+        function notify(message, kind) {
+          const el = $('adminMessage');
+          el.textContent = message;
+          el.classList.remove('is-success', 'is-error');
+          if (kind) el.classList.add(kind === 'error' ? 'is-error' : 'is-success');
+          clearTimeout(notify._t);
+          notify._t = setTimeout(() => { el.textContent = ''; el.classList.remove('is-success', 'is-error'); }, 4500);
+        }
+        // Single source of truth for the Status column: computed only from backend-reported
+        // `status` / `grant_basis`, never hardcoded. "Active (Lab)" marks an internally
+        // authorized grant — distinct from a payment/subscription-verified "Active" account.
+        function statusBucket(row) {
+          if (row.status === 'active') return row.grant_basis === 'admin_authorized_public_uid' ? 'active_lab' : 'active';
+          if (row.status === 'expired') return 'expired';
+          if (row.status === 'revoked') return 'revoked';
+          return row.firebase_uid ? 'pending' : 'inactive';
+        }
+        const STATUS_LABELS = { active: 'Active', active_lab: 'Active (Lab)', pending: 'Pending', expired: 'Expired', revoked: 'Revoked', inactive: 'Inactive' };
+        function formatExpiry(iso) {
+          const d = iso ? new Date(iso) : null;
+          if (!d || Number.isNaN(d.getTime())) return '—';
+          return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'medium', timeStyle: 'short' }).format(d) + ' ICT';
+        }
+        let openActionMenu = null;
+        function closeActionMenu() {
+          if (openActionMenu) { openActionMenu.remove(); openActionMenu = null; }
+        }
+        document.addEventListener('click', closeActionMenu);
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') closeActionMenu(); });
+        function setAccountsLoading(isLoading) {
+          for (const id of ['statusFilter', 'sortByExpiry', 'previous', 'next']) {
+            const el = $(id);
+            if (el) el.disabled = isLoading;
+          }
+          if (isLoading) {
+            const body = $('accounts'); body.replaceChildren();
+            const tr = document.createElement('tr'); tr.className = 'is-loading-row';
+            const td = document.createElement('td'); td.colSpan = 4; td.textContent = 'Loading…';
+            tr.append(td); body.append(tr);
+          }
+        }
         async function load() {
           $('overview').textContent = '';
+          closeActionMenu();
+          setAccountsLoading(true);
           const searchQ = ($('accountSearch')?.value || '').trim();
-          const accUrl = '/admin/accounts?skip=' + skip + '&limit=' + limit + (searchQ ? '&search=' + encodeURIComponent(searchQ) : '');
-          const [rows, totals] = await Promise.all([api(accUrl), api('/admin/overview')]);
+          const statusQ = $('statusFilter')?.value || '';
+          const sortQ = $('sortByExpiry')?.value || '';
+          const accUrl = '/admin/accounts?skip=' + skip + '&limit=' + limit
+            + (searchQ ? '&search=' + encodeURIComponent(searchQ) : '')
+            + (statusQ ? '&status=' + encodeURIComponent(statusQ) : '')
+            + (sortQ ? '&sort=' + encodeURIComponent(sortQ) : '');
+          let rows, totals;
+          try {
+            [rows, totals] = await Promise.all([api(accUrl), api('/admin/overview')]);
+          } finally {
+            setAccountsLoading(false);
+          }
           if (!session) return;
           const overviewMetrics = {
             accounts: ['Total Accounts', totals.accounts ?? 0],
@@ -2755,135 +2984,155 @@
             label.textContent = title; value.textContent = String(val); metric.append(label, value); $('overview').append(metric);
           }
           const body = $('accounts'); body.replaceChildren();
-          for (const [rowIndex, row] of rows.entries()) {
+          for (const row of rows) {
             const tr = document.createElement('tr');
-            const number = document.createElement('td');
-            number.className = 'row-number'; number.textContent = String(skip + rowIndex + 1); tr.append(number);
             const isVerifiedUid = row.verification_status === 'verified_uid' && Boolean(row.firebase_uid);
             const isPublicDerivedUid = Boolean(row.firebase_uid) && (row.uid_assurance === 'public_derived' || row.verification_source === 'locket_public_share_link');
             const canGrantUid = isVerifiedUid || isPublicDerivedUid;
-            const statusText = ({ active: 'Gold', expired: 'Expired', pending: 'Not Granted', revoked: 'Revoked' })[row.status] || 'Unauthorized';
-            for (const [index, value] of [row.locket_id, new Date(row.expires_date).toLocaleString('en-US'), statusText].entries()) {
-              const td = document.createElement('td');
-              const label = document.createElement('span'); label.textContent = value;
-              if (index === 0) {
-                const stack = document.createElement('div'); stack.className = 'account-cell-stack';
-                const name = document.createElement('span'); name.className = 'account-name';
-                const crown = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-                crown.setAttribute('viewBox', '0 0 32 32'); crown.setAttribute('class', 'account-crown'); crown.setAttribute('aria-hidden', 'true');
-                const symbol = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-                symbol.setAttribute('href', '#gold-crown'); crown.append(symbol);
-                if (row.username && row.username !== row.locket_id) {
-                  label.textContent = row.locket_id + ' (@' + row.username + ')';
-                }
-                name.append(crown, label);
-                const uidMeta = document.createElement('div'); uidMeta.className = 'account-uid-meta';
-                const verMeta = document.createElement('div'); verMeta.className = 'account-uid-meta';
-                const grantMeta = document.createElement('div'); grantMeta.className = 'account-uid-meta';
-                const sourceLabel = row.uid_source === 'public_share_link' ? 'Public Locket Share Link'
-                  : row.uid_source === 'verified_provider' ? 'Verified Provider'
-                  : row.uid_source === 'verified_cache' ? 'Verified Cache'
-                  : row.verification_source || 'None';
-                const assuranceLabel = isVerifiedUid ? 'Independently Verified'
-                  : isPublicDerivedUid ? 'Public Derived'
-                  : row.firebase_uid ? 'Unverified Manual'
-                  : 'None';
-                const grantBasisLabel = row.grant_basis === 'independently_verified' ? 'Independently Verified'
-                  : row.grant_basis === 'admin_authorized_public_uid' ? 'Admin Authorized Internal'
-                  : 'Not issued';
-                if (row.firebase_uid) {
-                  uidMeta.textContent = 'UID: ' + row.firebase_uid + ' · UID Resolution: Found';
-                  verMeta.textContent = 'UID Source: ' + sourceLabel + ' · UID Assurance: ' + assuranceLabel;
-                  if (row.status === 'active') {
-                    grantMeta.textContent = 'Gold: Active · Grant Basis: ' + grantBasisLabel;
-                  } else if (row.status === 'revoked') {
-                    grantMeta.textContent = 'Gold: Revoked · Grant Basis: ' + grantBasisLabel;
-                  } else if (row.status === 'expired') {
-                    grantMeta.textContent = 'Gold: Expired · Grant Basis: ' + grantBasisLabel;
-                  } else {
-                    grantMeta.textContent = 'UID: FOUND · Grant: Not issued · Reason: ' + (row.grant_reason || 'Admin public-UID grant policy disabled');
-                  }
-                } else if (row.invite_token) {
-                  uidMeta.textContent = 'UID: Not Found (Invite token: ' + row.invite_token + ' · Đã lấy invite token — chưa xác minh Firebase UID)';
-                  verMeta.textContent = 'UID Source: Public Locket Share Link · UID Resolution: Not Found';
-                  grantMeta.textContent = 'Gold: Not Granted';
-                } else {
-                  uidMeta.textContent = 'UID: Not Found (Chưa liên kết Firebase UID)';
-                  verMeta.textContent = 'UID Source: ' + sourceLabel + ' · UID Resolution: ' + (row.uid_resolution_status || 'Not Found');
-                  grantMeta.textContent = 'Gold: Not Granted';
-                }
-                const deviceInfo = document.createElement('div'); deviceInfo.className = 'account-uid-meta';
-                deviceInfo.textContent = 'Device Count: ' + row.active_devices + '/' + row.max_devices +
-                  ' · Activated: ' + (row.activated_at ? new Date(row.activated_at).toLocaleString() : '—') +
-                  (row.status === 'active' ? ' · Gold Features: Video 60s, Private Posts, All Filters (Active)' : '');
-                stack.append(name, uidMeta, verMeta, grantMeta, deviceInfo);
-                td.append(stack);
-              } else {
-                label.className = index === 1 ? 'account-expiry' : 'account-status' + (value === 'Gold' ? ' is-gold' : '');
-                td.append(label);
-              }
-              tr.append(td);
+            const bucket = statusBucket(row);
+
+            // Column 1 — Account + UID: display name on line one, UID on line two (copyable).
+            const accountTd = document.createElement('td');
+            const stack = document.createElement('div'); stack.className = 'account-cell-stack';
+            const name = document.createElement('span'); name.className = 'account-name';
+            const label = document.createElement('span');
+            label.textContent = row.username ? '@' + row.username : row.locket_id;
+            if (bucket === 'active' || bucket === 'active_lab') {
+              const crown = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+              crown.setAttribute('viewBox', '0 0 32 32'); crown.setAttribute('class', 'account-crown'); crown.setAttribute('aria-hidden', 'true');
+              const symbol = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+              symbol.setAttribute('href', '#gold-crown'); crown.append(symbol);
+              name.append(crown);
             }
+            name.append(label);
+            const uidLine = document.createElement('div'); uidLine.className = 'account-uid-line';
+            const uidText = document.createElement('span');
+            uidText.textContent = row.firebase_uid
+              ? row.firebase_uid
+              : (row.invite_token ? 'Đã lấy invite token — chưa xác minh Firebase UID' : 'Chưa liên kết Firebase UID');
+            uidLine.append(uidText);
+            if (row.firebase_uid) {
+              const copyBtn = document.createElement('button');
+              copyBtn.type = 'button'; copyBtn.className = 'uid-copy-btn'; copyBtn.title = 'Copy UID';
+              copyBtn.setAttribute('aria-label', 'Copy UID for ' + row.locket_id);
+              const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+              icon.setAttribute('viewBox', '0 0 24 24'); icon.setAttribute('class', 'ui-icon'); icon.setAttribute('aria-hidden', 'true');
+              const iconPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+              iconPath.setAttribute('d', 'M9 9h10v10H9zM5 15V5h10');
+              icon.append(iconPath); copyBtn.append(icon);
+              copyBtn.onclick = async () => {
+                try { await navigator.clipboard.writeText(row.firebase_uid); copyBtn.classList.add('is-copied'); setTimeout(() => copyBtn.classList.remove('is-copied'), 1500); }
+                catch { notify('Unable to copy UID.', 'error'); }
+              };
+              uidLine.append(copyBtn);
+            }
+            stack.append(name, uidLine); accountTd.append(stack); tr.append(accountTd);
+
+            // Column 2 — Expires at: backend-computed value only, rendered in Asia/Ho_Chi_Minh.
+            const expiryTd = document.createElement('td');
+            const expirySpan = document.createElement('span'); expirySpan.className = 'account-expiry';
+            expirySpan.textContent = formatExpiry(row.expires_date);
+            expiryTd.append(expirySpan); tr.append(expiryTd);
+
+            // Column 3 — Status: label derived only from backend `status` / `grant_basis`.
+            const statusTd = document.createElement('td');
+            const statusBadge = document.createElement('span'); statusBadge.className = 'status-badge is-' + bucket.replace('_', '-');
+            statusBadge.textContent = STATUS_LABELS[bucket];
+            statusTd.append(statusBadge); tr.append(statusTd);
+
+            // Column 4 — Actions: compact icons, rarely-used operations in an overflow menu.
             const actions = document.createElement('td');
-            const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'secondary'; edit.textContent = 'Edit';
-            edit.onclick = () => {
+            const iconWrap = document.createElement('div'); iconWrap.className = 'action-icons';
+            function iconButton(titleText, pathData, onClick) {
+              const b = document.createElement('button');
+              b.type = 'button'; b.className = 'secondary'; b.title = titleText;
+              b.setAttribute('aria-label', titleText + ' · ' + row.locket_id);
+              const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+              icon.setAttribute('viewBox', '0 0 24 24'); icon.setAttribute('class', 'ui-icon'); icon.setAttribute('aria-hidden', 'true');
+              const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+              p.setAttribute('d', pathData); icon.append(p); b.append(icon);
+              b.onclick = async () => {
+                b.disabled = true;
+                try { await onClick(); }
+                catch (e) { notify(e.message, 'error'); }
+                finally { b.disabled = false; }
+              };
+              return b;
+            }
+            function menuButton(titleText, onClick, danger) {
+              const b = document.createElement('button');
+              b.type = 'button'; b.textContent = titleText;
+              if (danger) b.classList.add('is-danger');
+              b.onclick = async () => {
+                closeActionMenu();
+                b.disabled = true;
+                try { await onClick(); }
+                catch (e) { notify(e.message, 'error'); }
+                finally { b.disabled = false; }
+              };
+              return b;
+            }
+            const path = '/admin/accounts/' + encodeURIComponent(row.locket_id);
+            const viewBtn = iconButton('View details', 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', () => viewAccountDetails(row));
+            const editBtn = iconButton('Edit / Renew', 'm15 4 5 5M4 20l5-1L21 7l-5-5L4 14Z', () => {
               $('accountId').value = row.locket_id;
               const date = new Date(row.expires_date);
               $('expiry').value = new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
               openAccountDialog(true);
-            };
-            const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'secondary'; remove.textContent = 'Delete';
-            remove.onclick = async () => {
-              if (!confirm('Delete account ' + row.locket_id + '?')) return;
-              remove.disabled = true;
-              try { await api('/admin/accounts/' + encodeURIComponent(row.locket_id), { method: 'DELETE' }); await load(); }
-              catch (error) { $('adminMessage').textContent = error.message; }
-              finally { remove.disabled = false; }
-            };
-            const check = document.createElement('button'); check.type = 'button'; check.className = 'secondary'; check.textContent = 'Check API';
-            check.onclick = async () => {
-              check.disabled = true;
-              try {
+            });
+            const moreBtn = iconButton('More actions', 'M12 6a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm0 7.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm0 7.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z', async () => {
+              const wasOpenForThisRow = openActionMenu && moreBtn._popover === openActionMenu;
+              closeActionMenu();
+              if (wasOpenForThisRow) return;
+              const popover = document.createElement('div'); popover.className = 'action-menu-popover';
+              const renewBtn = menuButton('Gia hạn quyền nội bộ (Renew)', async () => {
+                const base = Date.parse(row.expires_date) > Date.now() ? new Date(row.expires_date) : new Date();
+                const input = prompt('Gia hạn thêm bao nhiêu ngày?', '30');
+                const addDays = Number(input);
+                if (!input || !Number.isFinite(addDays) || addDays <= 0) return;
+                const newExpiry = new Date(base.getTime() + addDays * 86400000).toISOString();
+                await api(path + '/activate', { method: 'POST', body: JSON.stringify({ expires_date: newExpiry }) });
+                notify('Đã gia hạn quyền nội bộ cho ' + row.locket_id + '.', 'success');
+                await load();
+              });
+              renewBtn.disabled = !canGrantUid;
+              const activateBtn = menuButton('Kích hoạt quyền nội bộ (Activate)', async () => {
+                await api(path + '/activate', { method: 'POST', body: JSON.stringify({ expires_date: row.expires_date }) });
+                notify('Đã kích hoạt quyền nội bộ cho ' + row.locket_id + '.', 'success');
+                await load();
+              });
+              activateBtn.disabled = !canGrantUid || row.status === 'active' || Date.parse(row.expires_date) <= Date.now();
+              const revokeBtn = menuButton('Thu hồi quyền nội bộ (Revoke)', async () => {
+                const reason = prompt('Lý do thu hồi Gold');
+                if (!reason?.trim()) return;
+                await api(path + '/revoke', { method: 'POST', body: JSON.stringify({ reason: reason.trim() }) });
+                notify('Đã thu hồi quyền nội bộ của ' + row.locket_id + '.', 'success');
+                await load();
+              });
+              revokeBtn.disabled = row.status === 'revoked';
+              const checkBtn = menuButton('Kiểm tra trạng thái (Check status)', async () => {
                 const targetId = row.firebase_uid || row.locket_id;
                 const result = await api('/v1/subscribers/' + encodeURIComponent(targetId));
-                $('adminMessage').textContent = 'API result for ' + targetId + ': ' + (result.subscriber.entitlements.Gold ? 'Gold access is ACTIVE.' : 'no active Gold entitlement.');
-              } catch (error) { $('adminMessage').textContent = error.message; }
-              finally { check.disabled = false; }
-            };
-            for (const [button, pathData] of [
-              [edit, 'm15 4 5 5M4 20l5-1L21 7l-5-5L4 14Z'],
-              [check, 'm9 8-4 4 4 4m6-8 4 4-4 4'],
-              [remove, 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7'],
-            ]) {
-              button.title = button.textContent;
-              button.setAttribute('aria-label', button.textContent + ' · ' + row.locket_id);
-              const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-              icon.setAttribute('viewBox', '0 0 24 24'); icon.setAttribute('class', 'ui-icon'); icon.setAttribute('aria-hidden', 'true');
-              const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-              path.setAttribute('d', pathData); icon.append(path); button.replaceChildren(icon);
-            }
-            const path = '/admin/accounts/' + encodeURIComponent(row.locket_id);
-            const activate = actionButton('Activate Gold', async () => {
-              await api(path + '/activate', {method: 'POST', body: JSON.stringify({expires_date: row.expires_date})});
-              await load();
+                notify('API result for ' + targetId + ': ' + (result.subscriber.entitlements.Gold ? 'Gold access is ACTIVE.' : 'no active Gold entitlement.'), 'success');
+              });
+              const featuresBtn = menuButton('Gold Features', () => features(row));
+              const devicesBtn = menuButton('Devices', () => devices(row));
+              const deleteBtn = menuButton('Xóa tài khoản (Delete)', async () => {
+                if (!confirm('Delete account ' + row.locket_id + '?')) return;
+                await api('/admin/accounts/' + encodeURIComponent(row.locket_id), { method: 'DELETE' });
+                notify('Đã xóa tài khoản ' + row.locket_id + '.', 'success');
+                await load();
+              }, true);
+              popover.append(renewBtn, activateBtn, revokeBtn, checkBtn, featuresBtn, devicesBtn, deleteBtn);
+              iconWrap.append(popover);
+              openActionMenu = popover;
+              moreBtn._popover = popover;
             });
-            activate.disabled = !canGrantUid || row.status === 'active' || Date.parse(row.expires_date) <= Date.now();
-            const revoke = actionButton('Revoke Gold', async () => {
-              const reason = prompt('Lý do thu hồi Gold');
-              if (!reason?.trim()) return;
-              await api(path + '/revoke', {method: 'POST', body: JSON.stringify({reason: reason.trim()})});
-              await load();
-            });
-            revoke.disabled = row.status === 'revoked';
-            edit.title = 'Edit / Renew';
-            const featBtn = actionButton('Gold Features', () => features(row));
-            featBtn.classList.add('gold-action-pill');
-            const devBtn = actionButton('Devices', () => devices(row));
-            devBtn.classList.add('gold-action-pill');
-            actions.append(edit, check, activate, revoke, featBtn, devBtn, remove);
-            tr.append(actions); body.append(tr);
+            iconWrap.append(viewBtn, editBtn, moreBtn);
+            iconWrap.addEventListener('click', e => e.stopPropagation());
+            actions.append(iconWrap); tr.append(actions); body.append(tr);
           }
-          if (!rows.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 5; td.textContent = 'No accounts yet.'; tr.append(td); body.append(tr); }
+          if (!rows.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 4; td.textContent = 'No accounts yet.'; tr.append(td); body.append(tr); }
           $('previous').disabled = skip === 0; $('next').disabled = rows.length < limit || skip + limit > 10000;
           $('page').textContent = 'Page ' + (skip / limit + 1);
         }
@@ -2893,10 +3142,52 @@
           b.onclick = async () => {
             b.disabled = true;
             try { await handler(); }
-            catch (e) { $($('labDetails').open ? 'detailsMessage' : 'adminMessage').textContent = e.message; }
+            catch (e) { notify(e.message, 'error'); }
             finally { b.disabled = false; }
           };
           return b;
+        }
+        async function viewAccountDetails(row) {
+          const panel = detailPanel('ACCOUNT DETAILS · ' + row.locket_id);
+          const sourceLabel = row.uid_source === 'public_share_link' ? 'Public Locket Share Link'
+            : row.uid_source === 'verified_provider' ? 'Verified Provider'
+            : row.uid_source === 'verified_cache' ? 'Verified Cache'
+            : row.uid_source === 'payment_subject' ? 'Verified Payment Transaction'
+            : row.verification_source || 'None';
+          const isVerifiedUid = row.verification_status === 'verified_uid' && Boolean(row.firebase_uid);
+          const isPublicDerivedUid = Boolean(row.firebase_uid) && (row.uid_assurance === 'public_derived' || row.verification_source === 'locket_public_share_link');
+          const assuranceLabel = isVerifiedUid ? 'Independently Verified'
+            : isPublicDerivedUid ? 'Public Derived'
+            : row.firebase_uid ? 'Unverified Manual' : 'None';
+          const grantBasisLabel = row.grant_basis === 'independently_verified' ? 'Independently Verified'
+            : row.grant_basis === 'verified_payment' ? 'Verified Payment Transaction'
+            : row.grant_basis === 'admin_authorized_public_uid' ? 'Admin Authorized Internal (Lab)'
+            : 'Not issued';
+          for (const [k, v] of [
+            ['Account', row.username ? '@' + row.username + ' (' + row.locket_id + ')' : row.locket_id],
+            ['Firebase UID', row.firebase_uid || 'Not found'],
+            ['UID Resolution', row.firebase_uid ? 'Found' : (row.uid_resolution_status || 'Not Found')],
+            ['UID Source', sourceLabel],
+            ['UID Assurance', assuranceLabel],
+            ['Status', STATUS_LABELS[statusBucket(row)]],
+            ['Grant Basis', grantBasisLabel],
+            ['Expires at (ICT)', formatExpiry(row.expires_date)],
+            ['Activated at', row.activated_at ? formatExpiry(row.activated_at) : '—'],
+            ['Devices', row.active_devices + ' / ' + row.max_devices + ' active'],
+            ['Invite token', row.invite_token || '—'],
+            ['Notes', row.notes || '—'],
+          ]) {
+            const p = document.createElement('p'); p.className = 'note';
+            const strong = document.createElement('strong'); strong.textContent = k + ': ';
+            p.append(strong, document.createTextNode(v));
+            panel.append(p);
+          }
+          const btnRow = document.createElement('div'); btnRow.className = 'row';
+          btnRow.append(
+            actionButton('Open Gold Features', () => features(row)),
+            actionButton('Open Devices', () => devices(row)),
+          );
+          panel.append(btnRow);
         }
         function detailPanel(title) {
           $('labDetailsTitle').textContent = title;
@@ -3138,16 +3429,18 @@
             panel.append(card);
           }
         }
-        if ($('openInvitesPanel')) $('openInvitesPanel').onclick = () => showInvitesPanel().catch(e => { $('adminMessage').textContent = e.message; });
-        if ($('openPkiStatus')) $('openPkiStatus').onclick = () => showPkiStatusPanel().catch(e => { $('adminMessage').textContent = e.message; });
-        if ($('openSystemHealth')) $('openSystemHealth').onclick = () => showSystemHealthAndLogs().catch(e => { $('adminMessage').textContent = e.message; });
+        if ($('openInvitesPanel')) $('openInvitesPanel').onclick = () => showInvitesPanel().catch(e => { notify(e.message, 'error'); });
+        if ($('openPkiStatus')) $('openPkiStatus').onclick = () => showPkiStatusPanel().catch(e => { notify(e.message, 'error'); });
+        if ($('openSystemHealth')) $('openSystemHealth').onclick = () => showSystemHealthAndLogs().catch(e => { notify(e.message, 'error'); });
         if ($('accountSearch')) {
           let searchTimer;
           $('accountSearch').addEventListener('input', () => {
             clearTimeout(searchTimer);
-            searchTimer = setTimeout(() => { skip = 0; load().catch(e => { $('adminMessage').textContent = e.message; }); }, 220);
+            searchTimer = setTimeout(() => { skip = 0; load().catch(e => { notify(e.message, 'error'); }); }, 220);
           });
         }
+        if ($('statusFilter')) $('statusFilter').addEventListener('change', () => { skip = 0; load().catch(e => { notify(e.message, 'error'); }); });
+        if ($('sortByExpiry')) $('sortByExpiry').addEventListener('change', () => { skip = 0; load().catch(e => { notify(e.message, 'error'); }); });
         async function enter() {
           if (!session || !Number.isFinite(Date.parse(session.expires_at)) || Date.parse(session.expires_at) <= Date.now()) { clearSession(); return; }
           const admin = await api('/api/admin/me');
@@ -3205,8 +3498,8 @@
           }
           finally { $('save').disabled = false; }
         };
-        $('previous').onclick = async () => { skip = Math.max(0, skip - limit); try { await load(); } catch (error) { $('adminMessage').textContent = error.message; } };
-        $('next').onclick = async () => { skip += limit; try { await load(); } catch (error) { $('adminMessage').textContent = error.message; } };
+        $('previous').onclick = async () => { skip = Math.max(0, skip - limit); try { await load(); } catch (error) { notify(error.message, 'error'); } };
+        $('next').onclick = async () => { skip += limit; try { await load(); } catch (error) { notify(error.message, 'error'); } };
         $('logout').onclick = async () => {
           $('logout').disabled = true;
           try { await api('/api/admin/logout', { method: 'POST' }); clearSession(); $('loginMessage').textContent = 'You have signed out.'; }
