@@ -36,6 +36,14 @@ services:
       options:
         max-size: "5m"
         max-file: "2"
+    networks:
+      - default
+      # Reachable by the pre-existing production Caddy container (compose project
+      # `locketgold_system`, network `locketgold_system_default`) that proxies the
+      # live domain to this API by container name. Without this, recreating the
+      # `api` container (e.g. on every redeploy) drops that cross-project link and
+      # the domain starts returning 502 until it is reconnected.
+      - locketgold_system_default
 
   ca_init:
     build: .
@@ -83,3 +91,8 @@ services:
 volumes:
   staging_lab_caddy_data:
   staging_lab_caddy_config:
+
+networks:
+  default: {}
+  locketgold_system_default:
+    external: true
