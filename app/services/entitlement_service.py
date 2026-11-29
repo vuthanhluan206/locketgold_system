@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import re
 from fastapi import HTTPException
+from ..models import has_verified_payment
 from ..models import (
     _is_public_uid_grant_policy_enabled,
     compute_entitlement_status,
@@ -210,6 +211,15 @@ def extract_grant_eligibility_metadata(
             'grant_basis': 'independently_verified',
             'can_grant_gold': True,
             'grant_reason': 'Independently verified Firebase UID',
+        }
+
+    if fb_uid and has_verified_payment(record):
+        return {
+            'firebase_uid': fb_uid, 'uid_verified': False, 'verification_status': ver_status,
+            'verification_method': ver_method, 'verification_source': ver_source,
+            'uid_resolution_status': 'found', 'uid_source': record.get('uid_source') or 'payment_subject',
+            'uid_assurance': record.get('uid_assurance') or 'none', 'grant_basis': 'verified_payment',
+            'can_grant_gold': True, 'grant_reason': 'Transaction bound to this account',
         }
 
     is_public_derived_uid = bool(

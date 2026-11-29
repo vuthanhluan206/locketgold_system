@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     research_proxy_upstream: str = 'http://127.0.0.1:8081'
     session_ttl_seconds: int = Field(default=3600, ge=300, le=86400)
     subscriber_api_token: SecretStr | None = None
+    revenuecat_webhook_token: SecretStr | None = None
+    revenuecat_app_id: str = ""
+    revenuecat_gold_entitlement_id: str = ""
     turnstile_site_key: str = Field(default='', pattern=r'^[A-Za-z0-9_-]*$', max_length=256)
     turnstile_secret_key: SecretStr = SecretStr('')
     turnstile_hostname: str = ''
@@ -285,14 +288,20 @@ class Settings(BaseSettings):
                 raise ValueError(f"Third-party domain '{d}' is prohibited in LAB_SCOPED_DOMAINS")
         return items
 
-    @field_validator('subscriber_api_token')
+    @field_validator('subscriber_api_token', 'revenuecat_webhook_token')
     @classmethod
     def validate_subscriber_token(cls, value: SecretStr | None) -> SecretStr | None:
         if value is not None:
             raw = value.get_secret_value()
             if not 32 <= len(raw) <= 256 or not raw.isascii() or any(c.isspace() for c in raw):
-                raise ValueError('SUBSCRIBER_API_TOKEN must be a random ASCII token of 32-256 characters')
+                raise ValueError('Service and webhook tokens require 32-256 non-whitespace ASCII characters')
         return value
+
+    @model_validator(mode='after')
+    def distinct_webhook_credential(self):
+        if self.revenuecat_webhook_token and self.revenuecat_webhook_token == self.subscriber_api_token:
+            raise ValueError('Webhook authorization must use a separate secret')
+        return self
 
     @field_validator('superadmin_password_hash')
     @classmethod

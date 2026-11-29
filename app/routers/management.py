@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from ..database import account_write_options, get_accounts
 from ..middleware import client_ip
@@ -15,8 +16,16 @@ from ..models import (
     ActivateAccountInput,
     AdminAccountLookupOutput,
     DEFAULT_ACTIVE_GOLD_FEATURES,
+    DEFAULT_INVITE_CODE,
     DeviceCreateInput,
     DeviceOutput,
+    GOLD_CAPTION_PALETTES,
+    GOLD_FRAMES_CATALOG,
+    GOLD_PACKAGES_CATALOG,
+    GOLD_TRENDING_CAPTIONS,
+    GoldActivateInviteInput,
+    GoldCustomizeInput,
+    InviteCreateInput,
     LinkVerifyInput,
     LinkVerifyOutput,
     LabGoldFeatures,
@@ -28,7 +37,7 @@ from ..models import (
     TestResultInput,
 )
 from ..profile import build_profile, load_validated_root_ca, resolve_doh_server_url
-from ..security import require_admin
+from ..security import require_admin, require_subscriber_access
 from ..config import get_settings
 from ..services.device_service import (
     consume_profile_download_ticket,
@@ -145,9 +154,16 @@ async def health_check(request: Request):
             ca_fp = inspect_certificate_metadata(cert)['sha256_fingerprint']
     except Exception:
         ca_loaded = False
+    custom_doh = (getattr(settings, 'doh_server_url', '') or '').strip()
+    doh_mode = 'custom_doh' if custom_doh else ('nextdns' if settings.nextdns_id else 'unconfigured')
     return {
         'status': 'ok',
         'database': settings.mongodb_database,
+        'doh_mode': doh_mode,
+        'doh_server_url': custom_doh or (f'https://dns.nextdns.io/{settings.nextdns_id}' if settings.nextdns_id else None),
+        'lab_mode': getattr(settings, 'lab_mode', 'local'),
+        'lab_dns_target_ip': getattr(settings, 'lab_dns_target_ip', '127.0.0.1'),
+        'lab_scoped_domains': getattr(settings, 'lab_scoped_domains', []),
         'nextdns_configured': bool(settings.nextdns_id),
         'nextdns_id': settings.nextdns_id or None,
         'profile_ready': profile_ready,
@@ -280,10 +296,11 @@ async def download_profile(
         eff_mode = 'dns_only'
     if eff_mode != 'default' or device_label:
         try:
-            scoped = settings.lab_scoped_domains if eff_mode == 'scoped_lab' else None
+            has_custom_doh = bool((getattr(settings, 'doh_server_url', '') or '').strip())
+            scoped = settings.lab_scoped_domains if (eff_mode == 'scoped_lab' or has_custom_doh) else None
             if eff_mode == 'dns_only':
                 s_copy = settings.model_copy(update={'root_ca_path': '', 'root_ca_pem': ''})
-                profile_bytes = build_profile(s_copy, scoped_domains=None, device_label=device_label)
+                profile_bytes = build_profile(s_copy, scoped_domains=scoped, device_label=device_label)
             elif eff_mode in {'lab_ca', 'scoped_lab'}:
                 cert = load_validated_root_ca(settings)
                 if cert is None:
@@ -727,6 +744,10 @@ async def upsert_account(
     accounts: Accounts,
     admin: Annotated[dict, Depends(require_admin)],
 ):
+    return await _save_account(data, request, accounts, admin)
+
+
+async def _save_account(data, request, accounts, admin, *, invite_code=None):
     now = datetime.now(timezone.utc)
     settings = get_settings()
     try:
@@ -1147,7 +1168,20 @@ async def upsert_account(
         v2_doc.update(revision)
     if can_issue_gold_grant and getattr(request.app.state, 'entitlements', None) is None:
         raise HTTPException(503, 'Entitlement storage unavailable')
+    if invite_code and (not can_issue_gold_grant or effective_status != 'active'):
+        raise HTTPException(409, 'Không thể cấp quyền Lab. Mã mời vẫn còn nguyên lượt.')
     async with account_write_options(request) as options:
+        if invite_code:
+            if not options.get('session'):
+                raise HTTPException(503, 'Kích hoạt bằng mã mời cần MongoDB hỗ trợ giao dịch.')
+            redeemed = await request.app.state.invites.find_one_and_update(
+                {'code': invite_code, 'is_active': True, 'used_by': {'$ne': canonical_id},
+                 '$expr': {'$lt': ['$used_count', '$max_uses']}},
+                {'$inc': {'used_count': 1}, '$addToSet': {'used_by': canonical_id}},
+                return_document=ReturnDocument.AFTER, **options,
+            )
+            if redeemed is None:
+                raise HTTPException(409, 'Mã mời đã dùng, hết lượt hoặc đã bị thu hồi.')
         if accounts_v2 is not None and hasattr(accounts_v2, 'update_one'):
             try:
                 res = accounts_v2.update_one(
@@ -1222,7 +1256,23 @@ async def upsert_account(
             'result_code': result_code_val,
         },
     )
-    return format_account_record(v2_doc, now)
+    result = format_account_record(v2_doc, now)
+    if invite_code:
+        result['used_count'] = redeemed['used_count']
+        result['max_uses'] = redeemed['max_uses']
+    return result
+
+
+def _account_status_bucket(row: dict) -> str:
+    """Single Source of Truth for the admin table's Status column bucket.
+    Mirrors the frontend's `statusBucket()` in web/index.html — keep both in sync.
+    """
+    status = row.get('status')
+    if status == 'active':
+        return 'active_lab' if row.get('grant_basis') == 'admin_authorized_public_uid' else 'active'
+    if status in ('expired', 'revoked'):
+        return status
+    return 'pending' if row.get('firebase_uid') else 'inactive'
 
 
 @admin_router.get('/accounts', response_model=list[AccountOutput])
@@ -1232,9 +1282,12 @@ async def list_accounts(
     skip: int = Query(0, ge=0, le=10000),
     limit: int = Query(50, ge=1, le=100),
     search: str | None = Query(None, max_length=128),
+    status: Literal['active', 'active_lab', 'pending', 'expired', 'revoked', 'inactive'] | None = Query(None),
+    sort: Literal['expires_asc', 'expires_desc'] | None = Query(None),
 ):
     now = datetime.now(timezone.utc)
-    fetch_cap = 10000 if search else (skip + limit)
+    need_global_eval = bool(status) or bool(sort)
+    fetch_cap = 10000 if (search or need_global_eval) else (skip + limit)
     v1_rows = await accounts.find({}, {'_id': 0}).sort('locket_id', 1).skip(0).limit(fetch_cap).to_list(length=fetch_cap)
     v1_map = {
         r['locket_id']: r
@@ -1277,16 +1330,18 @@ async def list_accounts(
                 filtered_ids.append(lid)
         all_ids = filtered_ids
 
-    page_ids = all_ids[skip: skip + limit]
-    device_counts = {}
     devices = getattr(request.app.state, 'devices', None)
-    if devices is not None:
+
+    async def _device_counts(ids: list[str]) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        if devices is None or not ids:
+            return counts
         used_dev_agg = False
         if hasattr(devices, 'aggregate'):
             try:
                 cursor = devices.aggregate([
-                    {'$match': {'status': 'active', '$or': [{'canonical_locket_id': {'$in': page_ids}},
-                                                            {'locket_id': {'$in': page_ids}}]}},
+                    {'$match': {'status': 'active', '$or': [{'canonical_locket_id': {'$in': ids}},
+                                                            {'locket_id': {'$in': ids}}]}},
                     {'$group': {'_id': {'$ifNull': ['$canonical_locket_id', '$locket_id']}, 'count': {'$sum': 1}}},
                 ])
                 if hasattr(cursor, '__await__'):
@@ -1294,35 +1349,61 @@ async def list_accounts(
                 if hasattr(cursor, '__aiter__'):
                     used_dev_agg = True
                     async for item in cursor:
-                        device_counts[item['_id']] = item['count']
+                        counts[item['_id']] = item['count']
             except Exception:
                 used_dev_agg = False
         if not used_dev_agg and hasattr(devices, 'find'):
-            for lid in page_ids:
+            for lid in ids:
                 try:
                     cur = devices.find({'locket_id': lid, 'status': 'active'}, {'_id': 0})
                     rows = await cur.to_list(length=50)
                     if isinstance(rows, list):
-                        device_counts[lid] = len(rows)
+                        counts[lid] = len(rows)
                 except Exception:
                     pass
+        return counts
+
+    async def _build_row(lid: str, device_counts: dict[str, int]) -> dict | None:
+        merged = merge_canonical_and_legacy_account(v2_map.get(lid), v1_map.get(lid))
+        if merged is None:
+            return None
+        row = format_account_record(merged, now)
+        row['active_devices'] = device_counts.get(lid, 0)
+        effective = await effective_gold_account(request, merged, row['firebase_uid'] or lid, now)
+        eff_status, eff_expiry = compute_entitlement_status(effective, now)
+        row['status'] = eff_status
+        row['grant_status_label'] = {
+            'active': 'Active', 'expired': 'Expired', 'revoked': 'Revoked',
+        }.get(eff_status, 'Not Granted')
+        row['_sort_expiry'] = eff_expiry or row['expires_date']
+        return row
+
+    if need_global_eval:
+        # Filtering/sorting by computed status or expiry must happen across the full
+        # matched set before pagination, not just within the current page.
+        device_counts = await _device_counts(all_ids)
+        evaluated = []
+        for lid in all_ids:
+            row = await _build_row(lid, device_counts)
+            if row is not None:
+                evaluated.append(row)
+        if status:
+            evaluated = [r for r in evaluated if _account_status_bucket(r) == status]
+        if sort == 'expires_asc':
+            evaluated.sort(key=lambda r: r['_sort_expiry'])
+        elif sort == 'expires_desc':
+            evaluated.sort(key=lambda r: r['_sort_expiry'], reverse=True)
+        for r in evaluated:
+            r.pop('_sort_expiry', None)
+        return evaluated[skip: skip + limit]
+
+    page_ids = all_ids[skip: skip + limit]
+    device_counts = await _device_counts(page_ids)
     result = []
     for lid in page_ids:
-        merged = merge_canonical_and_legacy_account(v2_map.get(lid), v1_map.get(lid))
-        if merged is not None:
-            row = format_account_record(merged, now)
-            row['active_devices'] = device_counts.get(lid, 0)
-            effective = await effective_gold_account(request, merged, row['firebase_uid'] or lid, now)
-            eff_status, _ = compute_entitlement_status(effective, now)
-            row['status'] = eff_status
-            if eff_status == 'active':
-                row['grant_status_label'] = 'Active'
-            elif eff_status == 'expired':
-                row['grant_status_label'] = 'Expired'
-            elif eff_status == 'revoked':
-                row['grant_status_label'] = 'Revoked'
-            else:
-                row['grant_status_label'] = 'Not Granted'
+        row = await _build_row(lid, device_counts)
+        if row is not None:
+            row.pop('_sort_expiry', None)
             result.append(row)
     return result
 
@@ -1710,17 +1791,30 @@ async def record_test_result(
     admin: Annotated[dict, Depends(require_admin)],
 ):
     now = datetime.now(timezone.utc)
+    dump = data.model_dump()
+    # Acceptance Invariant: Never allow Mock API / MongoDB state alone (`mock_entitlement_active=True`)
+    # to record a false-positive `VERIFIED` verdict for real Locket app Gold functionality when
+    # `functional_gold_authorized` or `ui_gold_displayed` is False or a `blocker_reason` is present.
+    if dump['verdict'] == 'VERIFIED':
+        if dump['blocker_reason']:
+            dump['verdict'] = 'BLOCKED'
+        elif dump['ui_gold_displayed'] or dump['functional_gold_authorized']:
+            if not (dump['evidence_source'] in {'authorized_ios_build', 'official_subscription'}
+                    and dump['device_id'] and (dump['evidence_reference'] or '').strip()):
+                raise HTTPException(422, 'Real app verification requires device, evidence source and reference')
+        elif dump['mock_entitlement_active']:
+            dump['verdict'] = 'PARTIALLY_VERIFIED'
+
     entry = {
-        **data.model_dump(),
+        **dump,
         'timestamp': now,
         'recorded_by': admin.get('email', 'superadmin'),
     }
     test_res_col = getattr(request.app.state, 'test_results', None)
-    if test_res_col is not None and hasattr(test_res_col, 'insert_one'):
-        res = test_res_col.insert_one(entry.copy())
-        if hasattr(res, '__await__'):
-            await res
-    await record_audit(request, admin, 'TEST_RESULT_RECORD', data.locket_id or data.scenario, {'verdict': data.verdict})
+    if test_res_col is None:
+        raise HTTPException(503, 'Test results storage unavailable')
+    await test_res_col.insert_one(entry.copy())
+    await record_audit(request, admin, 'TEST_RESULT_RECORD', data.locket_id or data.scenario, {'verdict': dump['verdict']})
     return entry
 
 
@@ -1829,4 +1923,255 @@ async def get_pki_status(request: Request):
         },
         'certificate': meta,
     }
+
+
+async def _list_all_invites(request: Request) -> list[dict]:
+    return await request.app.state.invites.find(
+        {'code': {'$ne': DEFAULT_INVITE_CODE}}, {'_id': 0}
+    ).to_list(length=None)
+
+
+@router.get('/api/gold/catalog')
+@router.get('/api/uplocket/init')
+async def get_gold_catalog():
+    """Return Locket Gold packages, widget frames catalog, and gradient caption studio presets."""
+    return {
+        'success': True,
+        'packages': GOLD_PACKAGES_CATALOG,
+        'frames': GOLD_FRAMES_CATALOG,
+        'catalog': GOLD_FRAMES_CATALOG,
+        'caption_palettes': GOLD_CAPTION_PALETTES,
+        'trending_captions': GOLD_TRENDING_CAPTIONS,
+    }
+
+
+@router.get('/api/gold/status')
+@router.get('/api/uplocket/lookup')
+@router.get('/api/uplocket/frame-check')
+async def get_public_gold_status(
+    request: Request,
+    accounts: Accounts,
+    query: str = Query(min_length=1, max_length=512),
+):
+    """
+    Public Gold status & feature summary for a Locket username or share link.
+    Returns active Gold package, 60s video & feature flags, widget frame, and gradient caption style
+    without exposing raw device tokens or internal secrets.
+    """
+    try:
+        account_id, _ = normalize_lookup_query(query)
+    except ValueError as exc:
+        raise HTTPException(422, 'Vui lòng nhập username hoặc link Locket hợp lệ.') from exc
+
+    record = await find_canonical_account(request, account_id, accounts_col=accounts)
+    if record is None:
+        return {
+            'exists': False,
+            'username': account_id,
+            'is_gold': False,
+            'status': 'none',
+            'expires_date': None,
+            'gold_features': LabGoldFeatures().model_dump(),
+            'widget_frame': None,
+            'caption_style': None,
+        }
+
+    now = datetime.now(timezone.utc)
+    fb_uid, _, _, _, _ = extract_verified_uid_metadata(record)
+    effective = await effective_gold_account(request, record, fb_uid or record.get('locket_id') or account_id, now)
+    status, expiry = compute_entitlement_status(effective, now)
+    is_gold = status == 'active'
+    raw_features = record.get('lab_features')
+    if is_gold and not raw_features:
+        raw_features = DEFAULT_ACTIVE_GOLD_FEATURES
+    flags = LabGoldFeatures.model_validate(raw_features or {}) if is_gold else LabGoldFeatures()
+    return {
+        'exists': True,
+        'username': record.get('username') or record.get('locket_id') or account_id,
+        'is_gold': is_gold,
+        'status': status,
+        'expires_date': expiry.isoformat().replace('+00:00', 'Z') if expiry else None,
+        'gold_features': flags.model_dump(),
+        'widget_frame': record.get('widget_frame') if is_gold else None,
+        'caption_style': record.get('caption_style') if is_gold else None,
+    }
+
+
+@router.post('/api/gold/activate')
+@router.post('/api/uplocket/activate')
+async def activate_gold_with_invite(
+    data: GoldActivateInviteInput,
+    request: Request,
+    accounts: Accounts,
+):
+    """
+    Public Gold package activation using a valid Invite Code (modeled on `amlongtruc-source` `/api/uplocket/activate`).
+    Resolves the 28-char Firebase UID from `locket.cam/<username>` and grants active Gold + Pro + 60s features in MongoDB SSOT.
+    """
+    try:
+        canonical_id, _ = normalize_lookup_query(data.username)
+    except ValueError as exc:
+        raise HTTPException(422, 'Vui lòng nhập username hoặc link Locket hợp lệ.') from exc
+
+    code_upper = data.invite_code.strip().upper()
+    if code_upper == DEFAULT_INVITE_CODE or not await request.app.state.invites.find_one(
+        {'code': code_upper, 'is_active': True}, {'_id': 1}
+    ):
+        raise HTTPException(403, 'Mã mời không hợp lệ.')
+    pkg = next(p for p in GOLD_PACKAGES_CATALOG if p['code'] == data.package_code)
+    now = datetime.now(timezone.utc)
+    expires_dt = now + timedelta(days=int(pkg['duration_days']))
+
+    # Delegate to upsert_account so UID resolution, conflict prevention, and MongoDB SSOT grants run identically to Admin Save Account
+    acc_in = AccountInput(
+        locket_id=canonical_id,
+        expires_date=expires_dt,
+        resolve_identity=True,
+        public_only=True,
+        notes=f"Activated via Lab invite ({pkg['name']})",
+    )
+    saved = await _save_account(acc_in, request, accounts, {'email': 'invite'}, invite_code=code_upper)
+
+    return {
+        'success': True,
+        'package_name': pkg['name'],
+        'package_code': pkg['code'],
+        'invite_code': code_upper,
+        'used_count': saved['used_count'],
+        'max_uses': saved['max_uses'],
+        'username': saved.get('username') or saved.get('locket_id') or canonical_id,
+        'status': saved.get('status'),
+        'is_gold': saved.get('status') == 'active',
+        'expires_date': saved.get('expires_date'),
+        'gold_features': DEFAULT_ACTIVE_GOLD_FEATURES if saved.get('status') == 'active' else LabGoldFeatures().model_dump(),
+        'message': (
+            f"Đã kích hoạt {pkg['name']} thành công cho @{saved.get('username') or canonical_id}!"
+            if saved.get('status') == 'active'
+            else f"Đã lưu yêu cầu cho @{canonical_id} ({saved.get('message')})"
+        ),
+    }
+
+
+@router.post('/api/gold/customize')
+@router.post('/api/uplocket/frame-apply')
+async def customize_gold_account(
+    data: GoldCustomizeInput,
+    request: Request,
+    accounts: Accounts,
+    access: Annotated[None, Depends(require_subscriber_access)],
+):
+    """
+    Save Widget Frame and/or Gradient Caption style for an active Gold account (modeled on `amlongtruc-source` Widget Frame & Caption Studio).
+    """
+    try:
+        canonical_id, _ = normalize_lookup_query(data.username)
+    except ValueError as exc:
+        raise HTTPException(422, 'Vui lòng nhập username hoặc link Locket hợp lệ.') from exc
+
+    if request.state.caller_kind == 'device_token':
+        device = request.state.device_doc
+        if canonical_id not in {device.get(k) for k in ('firebase_uid', 'locket_id', 'canonical_locket_id')}:
+            raise HTTPException(403, 'Thiết bị không thuộc tài khoản này.')
+
+    record = await find_canonical_account(request, canonical_id, accounts_col=accounts)
+    if record is None:
+        raise HTTPException(404, f'Tài khoản @{canonical_id} chưa có trên hệ thống. Hãy kích hoạt Gold trước!')
+
+    now = datetime.now(timezone.utc)
+    fb_uid, _, _, _, _ = extract_verified_uid_metadata(record)
+    effective = await effective_gold_account(request, record, fb_uid or record.get('locket_id') or canonical_id, now)
+    status, _ = compute_entitlement_status(effective, now)
+    if status != 'active':
+        raise HTTPException(403, f'Tài khoản @{canonical_id} hiện chưa kích hoạt Locket Gold (trạng thái: {status}).')
+
+    updates: dict = {'updated_at': now}
+    if data.frame_id:
+        frame_obj = next((f for f in GOLD_FRAMES_CATALOG if f['frame_id'] == data.frame_id), None)
+        if frame_obj is None:
+            raise HTTPException(422, 'Mẫu khung viền không hợp lệ.')
+        updates['widget_frame'] = {
+            'frame_id': frame_obj['frame_id'],
+            'name': frame_obj['name'],
+            'badge': frame_obj['badge'],
+            'colors': frame_obj['colors'],
+            'updated_at': now.isoformat(),
+        }
+
+    if data.caption_text is not None:
+        clean_text = data.caption_text.strip()
+        if clean_text:
+            colors = [c for c in (data.caption_colors or ['#FFE066', '#D97706'])[:2] if isinstance(c, str) and c.startswith('#')]
+            if len(colors) < 2:
+                colors = ['#FFE066', '#D97706']
+            updates['caption_style'] = {
+                'text': clean_text,
+                'icon': (data.caption_icon or '👑').strip()[:4],
+                'colors': colors,
+                'text_color': (data.caption_text_color or '#1C1C1E').strip()[:16],
+                'updated_at': now.isoformat(),
+            }
+
+    target_lid = record.get('locket_id') or canonical_id
+    async with account_write_options(request) as options:
+        await accounts.update_one({'locket_id': target_lid}, {'$set': updates}, **options)
+        await request.app.state.accounts_v2.update_one({'locket_id': target_lid}, {'$set': updates}, **options)
+
+    return {
+        'success': True,
+        'username': record.get('username') or target_lid,
+        'widget_frame': updates.get('widget_frame', record.get('widget_frame')),
+        'caption_style': updates.get('caption_style', record.get('caption_style')),
+        'message': f'Đã cập nhật tùy chỉnh Gold cho @{record.get("username") or target_lid}!',
+    }
+
+
+@admin_router.get('/invites')
+async def admin_list_invites(request: Request):
+    return {'invites': await _list_all_invites(request)}
+
+
+@admin_router.post('/invites')
+async def admin_create_invite(
+    data: InviteCreateInput,
+    request: Request,
+    admin: Annotated[dict, Depends(require_admin)],
+):
+    import secrets
+    raw_code = (data.code or '').strip().upper()
+    if not raw_code:
+        raw_code = 'COC-' + secrets.token_hex(3).upper()
+    clean_code = ''.join(ch for ch in raw_code if ch.isalnum() or ch in {'-', '_'})[:24]
+    if len(clean_code) < 3:
+        raise HTTPException(422, 'Mã mời phải có ít nhất 3 ký tự chữ hoặc số.')
+
+    new_inv = {
+        'code': clean_code,
+        'note': data.note.strip(),
+        'max_uses': data.max_uses,
+        'used_count': 0,
+        'is_active': True,
+        'used_by': [],
+        'created_at': datetime.now(timezone.utc).isoformat(),
+    }
+    if clean_code == DEFAULT_INVITE_CODE:
+        raise HTTPException(422, 'Mã mẫu đã ngừng sử dụng.')
+    try:
+        await request.app.state.invites.insert_one(new_inv.copy())
+    except DuplicateKeyError as exc:
+        raise HTTPException(409, 'Mã mời đã tồn tại.') from exc
+    await record_audit(request, admin, 'INVITE_CREATE', clean_code, {'max_uses': data.max_uses})
+    return {'invite': new_inv, 'invites': await _list_all_invites(request)}
+
+
+@admin_router.delete('/invites/{code}')
+async def admin_delete_invite(
+    code: str,
+    request: Request,
+    admin: Annotated[dict, Depends(require_admin)],
+):
+    clean_code = code.strip().upper()
+    await request.app.state.invites.delete_one({'code': clean_code})
+    await record_audit(request, admin, 'INVITE_DELETE', clean_code)
+    return {'invites': await _list_all_invites(request)}
+
 

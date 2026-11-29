@@ -338,6 +338,8 @@
       --gold: #8b6b2d;
       --danger: #b13d46;
       --danger-line: #ecd4d6;
+      --success: #1f8a4c;
+      --success-line: #cfe8d9;
       color-scheme: light;
       background: radial-gradient(ellipse at 15% 0%, var(--halo), transparent 55%), var(--background);
       color: var(--text);
@@ -628,13 +630,13 @@
       background: var(--field);
     }
 
-    .admin td:nth-child(2) {
+    .admin td:nth-child(1) {
       font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
       font-weight: 600;
-      max-width: 180px;
+      max-width: 220px;
     }
 
-    .admin td:nth-child(4) {
+    .admin td:nth-child(3) {
       font-weight: 650;
       white-space: nowrap;
     }
@@ -792,6 +794,8 @@
       --gold: #e3c17e;
       --danger: #ffa6ac;
       --danger-line: #65404a;
+      --success: #6fcf97;
+      --success-line: #2e4a3a;
     }
 
     @media (prefers-color-scheme: dark) {
@@ -808,6 +812,8 @@
         --gold: #e3c17e;
         --danger: #ffa6ac;
         --danger-line: #65404a;
+        --success: #6fcf97;
+        --success-line: #2e4a3a;
       }
     }
 
@@ -1259,18 +1265,10 @@
       border-bottom: 1px solid var(--line);
     }
 
-    .admin #dashboard td:nth-child(2) {
-      width: 32%;
+    .admin #dashboard td:nth-child(1) {
+      width: 40%;
       font-family: inherit;
       font-size: 15px;
-    }
-
-    .admin #dashboard .row-number {
-      width: 64px;
-      min-width: 64px;
-      color: var(--muted);
-      font-size: 14px;
-      font-variant-numeric: tabular-nums;
     }
 
     .admin #dashboard th:last-child {
@@ -1391,6 +1389,175 @@
       border-color: var(--line);
       background: var(--field);
       filter: none;
+    }
+
+    /* Account + UID cell (simplified four-column admin table) */
+    .admin .account-uid-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      overflow-wrap: anywhere;
+      margin-top: 2px;
+    }
+
+    .admin .uid-copy-btn {
+      border: 1px solid var(--line);
+      background: var(--field);
+      color: var(--muted);
+      border-radius: 6px;
+      width: 20px;
+      height: 20px;
+      min-height: 20px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .admin .uid-copy-btn .ui-icon {
+      width: 12px;
+      height: 12px;
+    }
+
+    .admin .uid-copy-btn.is-copied {
+      color: var(--success);
+      border-color: var(--success-line);
+    }
+
+    /* Status badges: backend-driven labels only, never hardcoded in markup */
+    .admin .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--field);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+
+    .admin .status-badge::before {
+      content: '';
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    .admin .status-badge.is-active { color: var(--success); border-color: var(--success-line); }
+    .admin .status-badge.is-active-lab { color: var(--gold); border-color: currentColor; }
+    .admin .status-badge.is-pending { color: var(--muted); }
+    .admin .status-badge.is-expired { color: var(--danger); border-color: var(--danger-line); }
+    .admin .status-badge.is-revoked { color: var(--danger); border-color: var(--danger-line); }
+    .admin .status-badge.is-inactive { color: var(--muted); opacity: .75; }
+
+    /* Compact icon actions with an overflow menu for rarely used operations */
+    .admin .action-icons {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      position: relative;
+    }
+
+    .admin .action-icons button {
+      margin: 0;
+      padding: 7px;
+      width: 32px;
+      height: 32px;
+      min-height: 32px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .admin .action-menu-popover {
+      position: absolute;
+      top: calc(100% + 4px);
+      right: 0;
+      z-index: 20;
+      min-width: 190px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, .18);
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .admin .action-menu-popover button {
+      width: 100%;
+      margin: 0;
+      text-align: left;
+      border: none;
+      background: none;
+      padding: 8px 10px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
+    }
+
+    .admin .action-menu-popover button:hover:not(:disabled) {
+      background: var(--field);
+    }
+
+    .admin .action-menu-popover button.is-danger {
+      color: var(--danger);
+    }
+
+    .admin .account-filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .admin .account-filters select {
+      min-height: 40px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--field);
+      color: var(--text);
+      padding: 0 10px;
+      font-size: 13px;
+    }
+
+    /* Toast-style status/notification banner, success or error */
+    .admin #adminMessage:not(:empty) {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--field);
+    }
+
+    .admin #adminMessage.is-success {
+      color: var(--success);
+      border-color: var(--success-line);
+    }
+
+    .admin #adminMessage.is-error {
+      color: var(--danger);
+      border-color: var(--danger-line);
+    }
+
+    .admin #dashboard tbody tr.is-loading-row td {
+      text-align: center;
+      color: var(--muted);
+      padding: 28px 0;
     }
 
     .admin #dashboard td button:last-child {
@@ -1594,17 +1761,7 @@
         border: 0;
       }
 
-      .admin #dashboard .row-number {
-        width: auto;
-        min-width: 0;
-        font-size: 12px;
-      }
-
-      .admin #dashboard .row-number::before {
-        content: '#';
-      }
-
-      .admin #dashboard td:nth-child(2) {
+      .admin #dashboard td:nth-child(1) {
         width: 100%;
       }
 
@@ -1838,6 +1995,46 @@
     .admin #labDetails input[type="checkbox"] { width: 22px; height: 22px; }
     .admin #labDetails input[type="number"] { width: 78px; }
     .admin #detailsMessage { overflow-wrap: anywhere; }
+    body.public main { max-width: 620px; }
+    .gold-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 0 0 18px; padding: 6px; border-radius: 16px; background: var(--field); border: 1px solid var(--line); }
+    @media (min-width: 520px) { .gold-tabs { grid-template-columns: repeat(4, 1fr); } }
+    .gold-tab-btn { min-height: 40px; padding: 8px 10px; border-radius: 11px; font-size: 12px; font-weight: 700; background: transparent; color: var(--muted); box-shadow: none; border: 1px solid transparent; }
+    .gold-tab-btn.is-active { background: var(--gold-gradient); color: #1c1c1e; box-shadow: 0 4px 12px rgba(255, 149, 0, .28); }
+    .gold-pkg-grid { display: grid; grid-template-columns: 1fr; gap: 12px; margin: 14px 0; text-align: left; }
+    .gold-pkg-card { padding: 16px; border-radius: 16px; border: 2px solid var(--line); background: var(--field); cursor: pointer; transition: border-color 140ms ease; }
+    .gold-pkg-card.is-selected { border-color: #ff9500; box-shadow: 0 6px 20px rgba(255, 149, 0, .15); }
+    .gold-pkg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+    .gold-badge-pill { display: inline-block; padding: 3px 9px; border-radius: 999px; background: var(--gold-gradient); color: #1c1c1e; font-size: 11px; font-weight: 800; }
+    .gold-price-tag { font-size: 15px; font-weight: 800; color: #16a34a; }
+    .gold-status-card { text-align: left; padding: 14px; border-radius: 14px; border: 1px solid #ffbd36; background: var(--field); margin: 14px 0; font-size: 13px; line-height: 1.55; }
+    .widget-preview-box { width: 190px; height: 190px; margin: 12px auto; border-radius: 36px; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding: 16px; color: #fff; font-weight: 700; box-shadow: 0 14px 32px rgba(0,0,0,.22); overflow: hidden; background: linear-gradient(145deg, #1e293b, #0f172a); border: 5px solid #ffbd36; }
+    .frame-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 12px 0; text-align: left; }
+    @media (min-width: 480px) { .frame-grid { grid-template-columns: repeat(4, 1fr); } }
+    .frame-item-btn { min-height: 54px; padding: 8px; border-radius: 12px; font-size: 12px; font-weight: 700; flex-direction: column; gap: 3px; background: var(--field); color: var(--text); border: 2px solid var(--line); box-shadow: none; }
+    .frame-item-btn.is-selected { border-color: #ff9500; }
+    .caption-preview-stage { padding: 24px 14px; border-radius: 18px; background: linear-gradient(145deg, #0f172a, #1e293b); margin: 12px 0; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); }
+    .locket-pill-preview { display: inline-flex; align-items: center; gap: 7px; padding: 9px 18px; border-radius: 999px; font-size: 14px; font-weight: 800; max-width: 92%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: 0 8px 22px rgba(0,0,0,.35); }
+    .palette-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin: 10px 0 14px; }
+    .palette-swatch { min-height: 32px; height: 32px; padding: 0; border-radius: 9px; border: 2px solid transparent; box-shadow: none; }
+    .palette-swatch.is-selected { border-color: var(--text); transform: scale(1.06); }
+    .trend-chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 14px; }
+    .trend-chip { width: auto; min-height: 32px; padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--field); color: var(--text); border: 1px solid var(--line); box-shadow: none; }
+    .pal-0, .frame-theme-0 { background: linear-gradient(135deg, #FFE066, #D97706); color: #1c1c1e; border-color: #FFE066; }
+    .pal-1, .frame-theme-4 { background: linear-gradient(135deg, #8A2387, #E94057); color: #ffffff; border-color: #E94057; }
+    .pal-2 { background: linear-gradient(135deg, #00C0FF, #42E695); color: #ffffff; }
+    .pal-3, .frame-theme-2 { background: linear-gradient(135deg, #FF758C, #FF7EB3); color: #ffffff; border-color: #FF758C; }
+    .pal-4, .frame-theme-7 { background: linear-gradient(135deg, #11998E, #38EF7D); color: #ffffff; border-color: #38EF7D; }
+    .pal-5, .frame-theme-6 { background: linear-gradient(135deg, #8E2DE2, #4A00E0); color: #ffffff; border-color: #8E2DE2; }
+    .pal-6 { background: linear-gradient(135deg, #232526, #414345); color: #ffffff; }
+    .pal-7 { background: linear-gradient(135deg, #00F260, #0575E6); color: #ffffff; }
+    .pal-8, .frame-theme-5 { background: linear-gradient(135deg, #FA709A, #FEE140); color: #1c1c1e; border-color: #FA709A; }
+    .pal-9 { background: linear-gradient(135deg, #0F2027, #2C5364); color: #ffffff; }
+    .pal-10 { background: linear-gradient(135deg, #D4FC79, #96E6A1); color: #1c1c1e; }
+    .pal-11, .frame-theme-1 { background: linear-gradient(135deg, #ED213A, #93291E); color: #ffffff; border-color: #ED213A; }
+    .pal-12 { background: linear-gradient(135deg, #667EEA, #764BA2); color: #ffffff; }
+    .pal-13 { background: linear-gradient(135deg, #F7971E, #FFD200); color: #1c1c1e; }
+    .pal-14 { background: linear-gradient(135deg, #00F0FF, #0072FF); color: #ffffff; }
+    .pal-15, .frame-theme-3 { background: linear-gradient(135deg, #F857A6, #FF5858); color: #ffffff; border-color: #F857A6; }
   </style>
 </head>
 
@@ -1854,26 +2051,96 @@
       </div>
 
       <h1 id="title">Locket Gold Premium</h1>
-      <p>Cấu hình DNS được cung cấp bởi nhà phát triển <a href="https://vuthanhluan.bond">vuthanhluan.bond</a>, dành cho
+      <p>Hệ thống Locket Gold &amp; Studio Custom được cung cấp bởi <a href="https://vuthanhluan.bond">vuthanhluan.bond</a>, dành cho
         trải nghiệm chia sẻ khoảnh khắc trên Locket.</p>
 
-      <div class="features-list">
-        <div><span aria-hidden="true">↗</span> Đăng ảnh và chia sẻ với bạn bè</div>
-        <div><span aria-hidden="true">▷</span> Quay và đăng video khoảnh khắc</div>
-        <div><span aria-hidden="true">◷</span> Xem lại lịch sử ảnh và video</div>
-        <div><span aria-hidden="true">♡</span> Nhận khoảnh khắc trên widget</div>
-      </div>
-      <p class="note">Các tính năng phụ thuộc phiên bản ứng dụng và quyền tài khoản đang sử dụng.</p>
+      <nav class="gold-tabs" aria-label="Chức năng Locket Gold">
+        <button type="button" class="gold-tab-btn is-active" data-gold-tab="lookup">🔍 Tra Cứu &amp; DNS</button>
+        <button type="button" class="gold-tab-btn" data-gold-tab="activate">👑 Nâng Cấp Gold</button>
+        <button type="button" class="gold-tab-btn" data-gold-tab="frames">🖼️ Khung Viền</button>
+        <button type="button" class="gold-tab-btn" data-gold-tab="caption">🎨 Caption Màu</button>
+      </nav>
 
-      <form id="lookupForm">
-        <label for="locketAccount">Username hoặc link Locket</label>
-        <input id="locketAccount" type="text" placeholder="username hoặc https://locket.cam/username"
-          autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="512"
-          aria-describedby="lookupHelp lookupMessage">
-        <p id="lookupHelp" class="note">Nhập tài khoản đã được nhà phát triển thêm để nhận link cấu hình.</p>
-        <button id="lookupBtn" type="submit">Tìm tài khoản</button>
-      </form>
-      <p id="lookupMessage" class="status" role="status" aria-live="polite"></p>
+      <div id="goldTabLookup">
+        <div class="features-list">
+          <div><span aria-hidden="true">🎬</span> Quay &amp; đăng video khoảnh khắc dài tới 60 giây</div>
+          <div><span aria-hidden="true">👑</span> Huy hiệu Locket Gold &amp; Mở khóa gói Pro (Gold + Pro)</div>
+          <div><span aria-hidden="true">🖼️</span> Đổi khung viền Widget &amp; Studio Caption màu Gradient</div>
+          <div><span aria-hidden="true">🔒</span> Đăng khoảnh khắc riêng tư &amp; Mở khóa toàn bộ bộ lọc, hiệu ứng</div>
+        </div>
+        <p class="note">Nhập username Locket để kiểm tra trạng thái Gold hoặc tải cấu hình DNS + Root CA cho iPhone.</p>
+
+        <form id="lookupForm">
+          <label for="locketAccount">Username hoặc link Locket</label>
+          <input id="locketAccount" type="text" placeholder="username hoặc https://locket.cam/username"
+            autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="512"
+            aria-describedby="lookupHelp lookupMessage">
+          <p id="lookupHelp" class="note">Nhập tài khoản đã kích hoạt để kiểm tra quyền lợi Gold &amp; nhận link cấu hình.</p>
+          <button id="lookupBtn" type="submit" class="button gold-btn">Tìm tài khoản &amp; Tải cấu hình</button>
+        </form>
+        <div id="publicGoldStatusCard" class="gold-status-card" hidden></div>
+        <p id="lookupMessage" class="status" role="status" aria-live="polite"></p>
+      </div>
+
+      <div id="goldTabActivate" hidden>
+        <div class="gold-pkg-grid" id="goldPackageList"></div>
+        <form id="goldActivateForm">
+          <label for="activateUsername">Username Locket cần nâng cấp Gold</label>
+          <input id="activateUsername" type="text" placeholder="vd: vt.l hoặc https://locket.cam/vt.l" required maxlength="256" autocomplete="off">
+          <label for="activateInviteCode">Mã mời do quản trị viên cấp</label>
+          <input id="activateInviteCode" type="text" placeholder="Nhập mã mời của bạn" required maxlength="64" autocomplete="off">
+          <button id="activateGoldBtn" type="submit" class="button gold-btn">👑 Kích Hoạt Locket Gold Miễn Phí</button>
+        </form>
+        <p id="activateGoldMessage" class="status" role="status" aria-live="polite"></p>
+      </div>
+
+      <div id="goldTabFrames" hidden>
+        <p class="note">Chọn mẫu khung viền Widget Locket yêu thích và gắn trực tiếp cho tài khoản Gold của bạn.</p>
+        <div id="widgetPreviewBox" class="widget-preview-box frame-theme-0">
+          <span id="widgetPreviewBadge" class="gold-badge-pill">VIP Gold</span>
+          <div id="widgetPreviewTitle">Hoàng Gia Gold</div>
+        </div>
+        <div id="goldFramesGrid" class="frame-grid"></div>
+        <form id="goldFrameForm">
+          <label for="frameUsername">Username Locket đã kích hoạt Gold</label>
+          <input id="frameUsername" type="text" placeholder="vd: vt.l" required maxlength="256" autocomplete="off">
+          <label for="frameDeviceToken">Token thiết bị đã liên kết</label>
+          <input id="frameDeviceToken" type="password" required autocomplete="off">
+          <button id="applyFrameBtn" type="submit" class="button gold-btn">🖼️ Áp Dụng Khung Viền Này</button>
+        </form>
+        <p id="frameApplyMessage" class="status" role="status" aria-live="polite"></p>
+      </div>
+
+      <div id="goldTabCaption" hidden>
+        <p class="note">Tùy chỉnh nội dung chữ, Emoji và 16 bảng màu Gradient cho Locket Gold Studio.</p>
+        <div class="caption-preview-stage">
+          <div id="captionPillPreview" class="locket-pill-preview pal-0">
+            <span id="captionPillIcon">👑</span>
+            <span id="captionPillText">Đẹp trai có gì sai</span>
+          </div>
+        </div>
+        <div id="captionPaletteGrid" class="palette-grid" aria-label="Bảng màu Gradient"></div>
+        <div id="captionTrendingRow" class="trend-chip-row" aria-label="Cụm từ Hot Trend"></div>
+        <form id="goldCaptionForm">
+          <div class="row">
+            <div class="field">
+              <label for="captionEmojiInput">Emoji</label>
+              <input id="captionEmojiInput" type="text" value="👑" maxlength="4">
+            </div>
+            <div class="field">
+              <label for="captionTextInput">Nội dung Caption (tối đa 80 ký tự)</label>
+              <input id="captionTextInput" type="text" value="Đẹp trai có gì sai" maxlength="80" required>
+            </div>
+          </div>
+          <label for="captionUsername">Username Locket đã kích hoạt Gold</label>
+          <input id="captionUsername" type="text" placeholder="vd: vt.l" required maxlength="256" autocomplete="off">
+          <label for="captionDeviceToken">Token thiết bị đã liên kết</label>
+          <input id="captionDeviceToken" type="password" required autocomplete="off">
+          <button id="applyCaptionBtn" type="submit" class="button gold-btn">🎨 Lưu Caption Màu Cho Tài Khoản</button>
+        </form>
+        <p id="captionApplyMessage" class="status" role="status" aria-live="polite"></p>
+      </div>
+
       <dialog id="lookupDialog" class="lookup-dialog" aria-labelledby="lookupTitle" aria-describedby="lookupDescription">
         <h2 id="lookupTitle">Kết quả tìm kiếm</h2>
         <p id="lookupDescription"></p>
@@ -2000,9 +2267,28 @@
               if (installScopedLabBtn) installScopedLabBtn.href = scopedLabDownloadHref;
               if (installCaCertBtn) installCaCertBtn.href = '/api/lab/ca.cer?format=der';
               await refreshPublicCaState();
+              try {
+                const stRes = await fetch('/api/gold/status?query=' + encodeURIComponent(accountInput.value.trim()), {
+                  cache: 'no-store', credentials: 'omit'
+                });
+                if (stRes.ok) {
+                  const st = await stRes.json();
+                  const card = document.getElementById('publicGoldStatusCard');
+                  if (card) {
+                    card.hidden = false;
+                    const expStr = st.expires_date ? new Date(st.expires_date).toLocaleDateString('vi-VN') : 'Chưa cấp';
+                    const wfStr = st.widget_frame && st.widget_frame.name ? st.widget_frame.name : 'Mặc định';
+                    const csStr = st.caption_style && st.caption_style.text ? ((st.caption_style.icon || '') + ' ' + st.caption_style.text) : 'Mặc định';
+                    const dur = (st.gold_features && st.gold_features.max_video_duration_seconds) || 60;
+                    card.textContent = '👑 Tài khoản @' + (st.username || accountInput.value.trim()) +
+                      ' · Trạng thái: ' + (st.is_gold ? 'ĐÃ KÍCH HOẠT GOLD (ACTIVE)' : String(st.status || '').toUpperCase()) +
+                      ' · Hạn: ' + expStr + ' · Quay Video: ' + dur + 's · Khung Widget: ' + wfStr + ' · Caption: ' + csStr;
+                  }
+                }
+              } catch { }
               showLookupResult('Đã tìm thấy tài khoản', 'Tài khoản của bạn đã có trong hệ thống. Chọn cấu hình Root CA + DNS (khuyên dùng) hoặc chỉ DNS bên dưới.');
             } else {
-              showLookupResult('Không tìm thấy tài khoản', 'Tài khoản của bạn hiện chưa có trong hệ thống. Vui lòng liên hệ với nhà phát triển vuthanhluan.bond để được thêm tài khoản.');
+              showLookupResult('Không tìm thấy tài khoản', 'Tài khoản của bạn hiện chưa có trong hệ thống. Bạn có thể chuyển sang tab "👑 Nâng Cấp Gold" để kích hoạt miễn phí bằng Mã mời!');
             }
           } catch (error) {
             if (version === lookupVersion) showLookupResult('Không thể tìm kiếm', error.message);
@@ -2010,6 +2296,283 @@
             lookupButton.disabled = false;
           }
         });
+
+        // Interactive Locket Gold Free & Custom Studio Tabs
+        const tabMap = {
+          lookup: document.getElementById('goldTabLookup'),
+          activate: document.getElementById('goldTabActivate'),
+          frames: document.getElementById('goldTabFrames'),
+          caption: document.getElementById('goldTabCaption'),
+        };
+        document.querySelectorAll('[data-gold-tab]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const target = btn.getAttribute('data-gold-tab');
+            document.querySelectorAll('[data-gold-tab]').forEach(b => b.classList.toggle('is-active', b === btn));
+            Object.entries(tabMap).forEach(([k, el]) => { if (el) el.hidden = (k !== target); });
+          });
+        });
+
+        let selectedPkgCode = 'LIFETIME';
+        let selectedFrameId = 'frame_royal_gold';
+        let selectedPaletteIdx = 0;
+        let catalogData = {
+          packages: [
+            { code: 'LIFETIME', name: 'Gói Gold Lab dài hạn', badge: '9.999 ngày', duration_days: 9999, features: ['Quay & đăng video dài 60 giây', 'Mở khóa toàn bộ nhãn dán & bộ lọc', 'Đổi khung viền widget & Caption màu'] },
+            { code: '1_YEAR', name: 'Gói Locket Gold 1 Năm', badge: 'Ưu đãi lớn', duration_days: 365, features: ['Quay & đăng video dài 60 giây', 'Tùy biến khung viền & Caption màu', 'Bảo hành 365 ngày'] },
+            { code: '1_MONTH', name: 'Gói Locket Gold 1 Tháng', badge: 'Tiết kiệm', duration_days: 30, features: ['Quay & đăng video dài 60 giây', 'Mở khóa nhãn dán & khung viền'] },
+          ],
+          frames: [
+            { frame_id: 'frame_royal_gold', name: 'Hoàng Gia Gold', badge: 'VIP Gold' },
+            { frame_id: 'frame_sukuna', name: 'Sukuna Domain', badge: 'Anime Hot' },
+            { frame_id: 'frame_nezuko', name: 'Nezuko Pink', badge: 'Cute' },
+            { frame_id: 'frame_hello_kitty', name: 'Hello Kitty Kawaii', badge: 'Kawaii' },
+            { frame_id: 'frame_cyberpunk', name: 'Cyberpunk Neon', badge: 'Cyber' },
+            { frame_id: 'frame_rose_luxury', name: 'Rosé Luxury', badge: 'Luxury' },
+            { frame_id: 'frame_20_10', name: 'Lễ Hội 20/10', badge: 'Lễ Hội' },
+            { frame_id: 'frame_shin', name: 'Shin Bút Chì', badge: 'Fun' },
+          ],
+          caption_palettes: [
+            { name: 'Hoàng Gia Gold', colors: ['#FFE066', '#D97706'], text_color: '#1C1C1E' },
+            { name: 'Cyberpunk', colors: ['#8A2387', '#E94057'], text_color: '#FFFFFF' },
+            { name: 'Đại Dương Xanh', colors: ['#00C0FF', '#42E695'], text_color: '#FFFFFF' },
+            { name: 'Rosé Luxury', colors: ['#FF758C', '#FF7EB3'], text_color: '#FFFFFF' },
+            { name: 'Ngọc Lục Bảo', colors: ['#11998E', '#38EF7D'], text_color: '#FFFFFF' },
+            { name: 'Tím Quyền Lực', colors: ['#8E2DE2', '#4A00E0'], text_color: '#FFFFFF' },
+            { name: 'Đen Nhám', colors: ['#232526', '#414345'], text_color: '#FFFFFF' },
+            { name: 'Cực Quang', colors: ['#00F260', '#0575E6'], text_color: '#FFFFFF' },
+            { name: 'Hoàng Hôn Hồng', colors: ['#FA709A', '#FEE140'], text_color: '#1C1C1E' },
+            { name: 'Midnight Blue', colors: ['#0F2027', '#2C5364'], text_color: '#FFFFFF' },
+            { name: 'Candy Mint', colors: ['#D4FC79', '#96E6A1'], text_color: '#1C1C1E' },
+            { name: 'Vampire Red', colors: ['#ED213A', '#93291E'], text_color: '#FFFFFF' },
+            { name: 'Lavender Dream', colors: ['#667EEA', '#764BA2'], text_color: '#FFFFFF' },
+            { name: 'Citrus Fresh', colors: ['#F7971E', '#FFD200'], text_color: '#1C1C1E' },
+            { name: 'Neon Cyan', colors: ['#00F0FF', '#0072FF'], text_color: '#FFFFFF' },
+            { name: 'Cherry Blossom', colors: ['#F857A6', '#FF5858'], text_color: '#FFFFFF' },
+          ],
+          trending_captions: [
+            { text: 'Siêu cấp bá khí', icon: '🔥', palIdx: 11 },
+            { text: 'Đẹp trai có gì sai', icon: '👑', palIdx: 0 },
+            { text: 'Oách xà lách', icon: '✨', palIdx: 4 },
+            { text: 'Ủa alo', icon: '📞', palIdx: 12 },
+            { text: 'Yeuu Emm', icon: '💖', palIdx: 3 },
+            { text: 'Deadline dí tụt quần', icon: '🔥', palIdx: 1 },
+          ],
+        };
+
+        function renderGoldCatalog() {
+          const pkgList = document.getElementById('goldPackageList');
+          if (pkgList) {
+            pkgList.replaceChildren();
+            (catalogData.packages || []).forEach(pkg => {
+              const card = document.createElement('div');
+              card.className = 'gold-pkg-card' + (pkg.code === selectedPkgCode ? ' is-selected' : '');
+              const head = document.createElement('div');
+              head.className = 'gold-pkg-head';
+              const badge = document.createElement('span');
+              badge.className = 'gold-badge-pill';
+              badge.textContent = pkg.badge || 'GOLD';
+              const price = document.createElement('span');
+              price.className = 'gold-price-tag';
+              price.textContent = '0đ · Miễn phí';
+              head.append(badge, price);
+              const title = document.createElement('strong');
+              title.textContent = pkg.name;
+              const desc = document.createElement('p');
+              desc.className = 'note';
+              desc.textContent = (pkg.features || []).join(' • ');
+              card.append(head, title, desc);
+              card.addEventListener('click', () => {
+                selectedPkgCode = pkg.code;
+                renderGoldCatalog();
+              });
+              pkgList.append(card);
+            });
+          }
+
+          const framesGrid = document.getElementById('goldFramesGrid');
+          if (framesGrid) {
+            framesGrid.replaceChildren();
+            (catalogData.frames || []).forEach((fr, idx) => {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'frame-item-btn' + (fr.frame_id === selectedFrameId ? ' is-selected' : '');
+              const b = document.createElement('span');
+              b.className = 'gold-badge-pill';
+              b.textContent = fr.badge || 'Gold';
+              const n = document.createElement('span');
+              n.textContent = fr.name;
+              btn.append(b, n);
+              btn.addEventListener('click', () => {
+                selectedFrameId = fr.frame_id;
+                const box = document.getElementById('widgetPreviewBox');
+                const bEl = document.getElementById('widgetPreviewBadge');
+                const tEl = document.getElementById('widgetPreviewTitle');
+                if (box) box.className = 'widget-preview-box frame-theme-' + (idx % 8);
+                if (bEl) bEl.textContent = fr.badge || 'VIP Gold';
+                if (tEl) tEl.textContent = fr.name;
+                renderGoldCatalog();
+              });
+              framesGrid.append(btn);
+            });
+          }
+
+          const palGrid = document.getElementById('captionPaletteGrid');
+          if (palGrid) {
+            palGrid.replaceChildren();
+            (catalogData.caption_palettes || []).forEach((pal, idx) => {
+              const sw = document.createElement('button');
+              sw.type = 'button';
+              sw.title = pal.name;
+              sw.className = 'palette-swatch pal-' + (idx % 16) + (idx === selectedPaletteIdx ? ' is-selected' : '');
+              sw.addEventListener('click', () => {
+                selectedPaletteIdx = idx;
+                const pill = document.getElementById('captionPillPreview');
+                if (pill) pill.className = 'locket-pill-preview pal-' + (idx % 16);
+                renderGoldCatalog();
+              });
+              palGrid.append(sw);
+            });
+          }
+
+          const trendRow = document.getElementById('captionTrendingRow');
+          if (trendRow && trendRow.childElementCount === 0) {
+            (catalogData.trending_captions || []).forEach((tr, idx) => {
+              const chip = document.createElement('button');
+              chip.type = 'button';
+              chip.className = 'trend-chip';
+              chip.textContent = (tr.icon || '✨') + ' ' + tr.text;
+              chip.addEventListener('click', () => {
+                const emIn = document.getElementById('captionEmojiInput');
+                const txIn = document.getElementById('captionTextInput');
+                const pIcon = document.getElementById('captionPillIcon');
+                const pText = document.getElementById('captionPillText');
+                if (emIn) emIn.value = tr.icon || '✨';
+                if (txIn) txIn.value = tr.text;
+                if (pIcon) pIcon.textContent = tr.icon || '✨';
+                if (pText) pText.textContent = tr.text;
+                selectedPaletteIdx = (typeof tr.palIdx === 'number' ? tr.palIdx : idx) % 16;
+                const pill = document.getElementById('captionPillPreview');
+                if (pill) pill.className = 'locket-pill-preview pal-' + selectedPaletteIdx;
+                renderGoldCatalog();
+              });
+              trendRow.append(chip);
+            });
+          }
+        }
+        renderGoldCatalog();
+        fetch('/api/gold/catalog', { cache: 'no-store', credentials: 'omit' })
+          .then(r => r.ok ? r.json() : null)
+          .then(d => { if (d && d.packages) { catalogData = { ...catalogData, ...d }; renderGoldCatalog(); } })
+          .catch(() => { });
+
+        const capEmojiIn = document.getElementById('captionEmojiInput');
+        const capTextIn = document.getElementById('captionTextInput');
+        if (capEmojiIn) capEmojiIn.addEventListener('input', () => {
+          const el = document.getElementById('captionPillIcon');
+          if (el) el.textContent = capEmojiIn.value;
+        });
+        if (capTextIn) capTextIn.addEventListener('input', () => {
+          const el = document.getElementById('captionPillText');
+          if (el) el.textContent = capTextIn.value || 'Caption Gold';
+        });
+
+        const activateForm = document.getElementById('goldActivateForm');
+        if (activateForm) {
+          activateForm.addEventListener('submit', async ev => {
+            ev.preventDefault();
+            const btn = document.getElementById('activateGoldBtn');
+            const msg = document.getElementById('activateGoldMessage');
+            const uname = document.getElementById('activateUsername').value.trim();
+            const invCode = document.getElementById('activateInviteCode').value.trim();
+            btn.disabled = true;
+            msg.textContent = 'Đang lấy Firebase UID & kích hoạt gói Locket Gold...';
+            try {
+              const res = await fetch('/api/gold/activate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: uname, package_code: selectedPkgCode, invite_code: invCode }),
+              });
+              const data = await res.json();
+              if (!res.ok) throw Error(data.detail || 'Không thể kích hoạt gói Gold.');
+              msg.textContent = data.message || 'Kích hoạt thành công!';
+              accountInput.value = data.username || uname;
+              const frameU = document.getElementById('frameUsername');
+              const capU = document.getElementById('captionUsername');
+              if (frameU && !frameU.value) frameU.value = data.username || uname;
+              if (capU && !capU.value) capU.value = data.username || uname;
+              downloadResult.hidden = false;
+              installBtn.href = profileDownloadHref;
+              if (installLabCaBtn) installLabCaBtn.href = labCaDownloadHref;
+              if (installScopedLabBtn) installScopedLabBtn.href = scopedLabDownloadHref;
+              if (installCaCertBtn) installCaCertBtn.href = '/api/lab/ca.cer?format=der';
+              await refreshPublicCaState();
+              showLookupResult('Đã kích hoạt Gold trong Lab', data.message + ' Quyền Lab đã được lưu.');
+            } catch (e) {
+              msg.textContent = 'Lỗi: ' + e.message;
+            } finally {
+              btn.disabled = false;
+            }
+          });
+        }
+
+        const frameForm = document.getElementById('goldFrameForm');
+        if (frameForm) {
+          frameForm.addEventListener('submit', async ev => {
+            ev.preventDefault();
+            const btn = document.getElementById('applyFrameBtn');
+            const msg = document.getElementById('frameApplyMessage');
+            const uname = document.getElementById('frameUsername').value.trim();
+            btn.disabled = true;
+            msg.textContent = 'Đang đồng bộ khung viền Widget...';
+            try {
+              const res = await fetch('/api/gold/customize', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + document.getElementById('frameDeviceToken').value.trim() },
+                body: JSON.stringify({ username: uname, frame_id: selectedFrameId }),
+              });
+              const data = await res.json();
+              if (!res.ok) throw Error(data.detail || 'Không thể áp dụng khung viền.');
+              msg.textContent = '✓ ' + (data.message || 'Đã áp dụng khung viền thành công!');
+            } catch (e) {
+              msg.textContent = 'Lỗi: ' + e.message;
+            } finally {
+              btn.disabled = false;
+            }
+          });
+        }
+
+        const captionForm = document.getElementById('goldCaptionForm');
+        if (captionForm) {
+          captionForm.addEventListener('submit', async ev => {
+            ev.preventDefault();
+            const btn = document.getElementById('applyCaptionBtn');
+            const msg = document.getElementById('captionApplyMessage');
+            const uname = document.getElementById('captionUsername').value.trim();
+            const pal = (catalogData.caption_palettes || [])[selectedPaletteIdx] || { colors: ['#FFE066', '#D97706'], text_color: '#1C1C1E' };
+            btn.disabled = true;
+            msg.textContent = 'Đang lưu cấu hình Caption màu...';
+            try {
+              const res = await fetch('/api/gold/customize', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + document.getElementById('captionDeviceToken').value.trim() },
+                body: JSON.stringify({
+                  username: uname,
+                  caption_text: document.getElementById('captionTextInput').value.trim(),
+                  caption_icon: document.getElementById('captionEmojiInput').value.trim(),
+                  caption_colors: pal.colors,
+                  caption_text_color: pal.text_color || '#FFFFFF',
+                }),
+              });
+              const data = await res.json();
+              if (!res.ok) throw Error(data.detail || 'Không thể lưu Caption màu.');
+              msg.textContent = '✓ ' + (data.message || 'Đã lưu Caption màu thành công!');
+            } catch (e) {
+              msg.textContent = 'Lỗi: ' + e.message;
+            } finally {
+              btn.disabled = false;
+            }
+          });
+        }
       </script>
     </section>
     <!-- PUBLIC_END -->
@@ -2147,7 +2710,7 @@
                 <div class="expiry-presets">
                   <button class="secondary" type="button" data-expiry-days="30">+30 Ngày (1 Tháng)</button>
                   <button class="secondary" type="button" data-expiry-days="365">+365 Ngày (1 Năm)</button>
-                  <button class="secondary" type="button" data-expiry-days="3650">Vĩnh Viễn (10 Năm)</button>
+                  <button class="secondary" type="button" data-expiry-days="3650">10 năm</button>
                 </div>
               </div>
             </div>
@@ -2177,7 +2740,7 @@
               <h3 id="directoryTitle">Accounts</h3>
             </div>
             <div class="row">
-              <input id="accountSearch" type="search" placeholder="Search username or UID…" maxlength="128" aria-label="Search accounts">
+              <button class="secondary" id="openInvitesPanel" type="button">Invite Codes (Mã Mời)</button>
               <button class="secondary" id="openPkiStatus" type="button">Root CA &amp; Mobileconfig</button>
               <button class="secondary" id="openSystemHealth" type="button">Health &amp; Audit Logs</button>
               <button id="addAccount" type="button"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -2185,13 +2748,29 @@
                 </svg>Add account</button>
             </div>
           </div>
+          <div class="account-filters">
+            <input id="accountSearch" type="search" placeholder="Search by account or UID…" maxlength="128" aria-label="Search by account or UID">
+            <select id="statusFilter" aria-label="Filter by status">
+              <option value="">All statuses</option>
+              <option value="active">Active</option>
+              <option value="active_lab">Active (Lab)</option>
+              <option value="pending">Pending</option>
+              <option value="expired">Expired</option>
+              <option value="revoked">Revoked</option>
+              <option value="inactive">Inactive</option>
+            </select>
+            <select id="sortByExpiry" aria-label="Sort by expiry date">
+              <option value="">Default order</option>
+              <option value="expires_asc">Expires at ↑ (soonest first)</option>
+              <option value="expires_desc">Expires at ↓ (latest first)</option>
+            </select>
+          </div>
           <p class="status" id="adminMessage" role="status" aria-live="polite"></p>
           <div class="scroll">
             <table>
               <thead>
                 <tr>
-                  <th scope="col" aria-label="Row number">No.</th>
-                  <th scope="col">Account</th>
+                  <th scope="col">Account + UID</th>
                   <th scope="col">Expires at</th>
                   <th scope="col">Status</th>
                   <th scope="col">Actions</th>
@@ -2327,11 +2906,64 @@
           }
           return response.status === 204 ? null : response.json();
         }
+        function notify(message, kind) {
+          const el = $('adminMessage');
+          el.textContent = message;
+          el.classList.remove('is-success', 'is-error');
+          if (kind) el.classList.add(kind === 'error' ? 'is-error' : 'is-success');
+          clearTimeout(notify._t);
+          notify._t = setTimeout(() => { el.textContent = ''; el.classList.remove('is-success', 'is-error'); }, 4500);
+        }
+        // Single source of truth for the Status column: computed only from backend-reported
+        // `status` / `grant_basis`, never hardcoded. "Active (Lab)" marks an internally
+        // authorized grant — distinct from a payment/subscription-verified "Active" account.
+        function statusBucket(row) {
+          if (row.status === 'active') return row.grant_basis === 'admin_authorized_public_uid' ? 'active_lab' : 'active';
+          if (row.status === 'expired') return 'expired';
+          if (row.status === 'revoked') return 'revoked';
+          return row.firebase_uid ? 'pending' : 'inactive';
+        }
+        const STATUS_LABELS = { active: 'Active', active_lab: 'Active (Lab)', pending: 'Pending', expired: 'Expired', revoked: 'Revoked', inactive: 'Inactive' };
+        function formatExpiry(iso) {
+          const d = iso ? new Date(iso) : null;
+          if (!d || Number.isNaN(d.getTime())) return '—';
+          return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'medium', timeStyle: 'short' }).format(d) + ' ICT';
+        }
+        let openActionMenu = null;
+        function closeActionMenu() {
+          if (openActionMenu) { openActionMenu.remove(); openActionMenu = null; }
+        }
+        document.addEventListener('click', closeActionMenu);
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') closeActionMenu(); });
+        function setAccountsLoading(isLoading) {
+          for (const id of ['statusFilter', 'sortByExpiry', 'previous', 'next']) {
+            const el = $(id);
+            if (el) el.disabled = isLoading;
+          }
+          if (isLoading) {
+            const body = $('accounts'); body.replaceChildren();
+            const tr = document.createElement('tr'); tr.className = 'is-loading-row';
+            const td = document.createElement('td'); td.colSpan = 4; td.textContent = 'Loading…';
+            tr.append(td); body.append(tr);
+          }
+        }
         async function load() {
           $('overview').textContent = '';
+          closeActionMenu();
+          setAccountsLoading(true);
           const searchQ = ($('accountSearch')?.value || '').trim();
-          const accUrl = '/admin/accounts?skip=' + skip + '&limit=' + limit + (searchQ ? '&search=' + encodeURIComponent(searchQ) : '');
-          const [rows, totals] = await Promise.all([api(accUrl), api('/admin/overview')]);
+          const statusQ = $('statusFilter')?.value || '';
+          const sortQ = $('sortByExpiry')?.value || '';
+          const accUrl = '/admin/accounts?skip=' + skip + '&limit=' + limit
+            + (searchQ ? '&search=' + encodeURIComponent(searchQ) : '')
+            + (statusQ ? '&status=' + encodeURIComponent(statusQ) : '')
+            + (sortQ ? '&sort=' + encodeURIComponent(sortQ) : '');
+          let rows, totals;
+          try {
+            [rows, totals] = await Promise.all([api(accUrl), api('/admin/overview')]);
+          } finally {
+            setAccountsLoading(false);
+          }
           if (!session) return;
           const overviewMetrics = {
             accounts: ['Total Accounts', totals.accounts ?? 0],
@@ -2352,135 +2984,155 @@
             label.textContent = title; value.textContent = String(val); metric.append(label, value); $('overview').append(metric);
           }
           const body = $('accounts'); body.replaceChildren();
-          for (const [rowIndex, row] of rows.entries()) {
+          for (const row of rows) {
             const tr = document.createElement('tr');
-            const number = document.createElement('td');
-            number.className = 'row-number'; number.textContent = String(skip + rowIndex + 1); tr.append(number);
             const isVerifiedUid = row.verification_status === 'verified_uid' && Boolean(row.firebase_uid);
             const isPublicDerivedUid = Boolean(row.firebase_uid) && (row.uid_assurance === 'public_derived' || row.verification_source === 'locket_public_share_link');
             const canGrantUid = isVerifiedUid || isPublicDerivedUid;
-            const statusText = ({ active: 'Gold', expired: 'Expired', pending: 'Not Granted', revoked: 'Revoked' })[row.status] || 'Unauthorized';
-            for (const [index, value] of [row.locket_id, new Date(row.expires_date).toLocaleString('en-US'), statusText].entries()) {
-              const td = document.createElement('td');
-              const label = document.createElement('span'); label.textContent = value;
-              if (index === 0) {
-                const stack = document.createElement('div'); stack.className = 'account-cell-stack';
-                const name = document.createElement('span'); name.className = 'account-name';
-                const crown = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-                crown.setAttribute('viewBox', '0 0 32 32'); crown.setAttribute('class', 'account-crown'); crown.setAttribute('aria-hidden', 'true');
-                const symbol = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-                symbol.setAttribute('href', '#gold-crown'); crown.append(symbol);
-                if (row.username && row.username !== row.locket_id) {
-                  label.textContent = row.locket_id + ' (@' + row.username + ')';
-                }
-                name.append(crown, label);
-                const uidMeta = document.createElement('div'); uidMeta.className = 'account-uid-meta';
-                const verMeta = document.createElement('div'); verMeta.className = 'account-uid-meta';
-                const grantMeta = document.createElement('div'); grantMeta.className = 'account-uid-meta';
-                const sourceLabel = row.uid_source === 'public_share_link' ? 'Public Locket Share Link'
-                  : row.uid_source === 'verified_provider' ? 'Verified Provider'
-                  : row.uid_source === 'verified_cache' ? 'Verified Cache'
-                  : row.verification_source || 'None';
-                const assuranceLabel = isVerifiedUid ? 'Independently Verified'
-                  : isPublicDerivedUid ? 'Public Derived'
-                  : row.firebase_uid ? 'Unverified Manual'
-                  : 'None';
-                const grantBasisLabel = row.grant_basis === 'independently_verified' ? 'Independently Verified'
-                  : row.grant_basis === 'admin_authorized_public_uid' ? 'Admin Authorized Internal'
-                  : 'Not issued';
-                if (row.firebase_uid) {
-                  uidMeta.textContent = 'UID: ' + row.firebase_uid + ' · UID Resolution: Found';
-                  verMeta.textContent = 'UID Source: ' + sourceLabel + ' · UID Assurance: ' + assuranceLabel;
-                  if (row.status === 'active') {
-                    grantMeta.textContent = 'Gold: Active · Grant Basis: ' + grantBasisLabel;
-                  } else if (row.status === 'revoked') {
-                    grantMeta.textContent = 'Gold: Revoked · Grant Basis: ' + grantBasisLabel;
-                  } else if (row.status === 'expired') {
-                    grantMeta.textContent = 'Gold: Expired · Grant Basis: ' + grantBasisLabel;
-                  } else {
-                    grantMeta.textContent = 'UID: FOUND · Grant: Not issued · Reason: ' + (row.grant_reason || 'Admin public-UID grant policy disabled');
-                  }
-                } else if (row.invite_token) {
-                  uidMeta.textContent = 'UID: Not Found (Invite token: ' + row.invite_token + ' · Đã lấy invite token — chưa xác minh Firebase UID)';
-                  verMeta.textContent = 'UID Source: Public Locket Share Link · UID Resolution: Not Found';
-                  grantMeta.textContent = 'Gold: Not Granted';
-                } else {
-                  uidMeta.textContent = 'UID: Not Found (Chưa liên kết Firebase UID)';
-                  verMeta.textContent = 'UID Source: ' + sourceLabel + ' · UID Resolution: ' + (row.uid_resolution_status || 'Not Found');
-                  grantMeta.textContent = 'Gold: Not Granted';
-                }
-                const deviceInfo = document.createElement('div'); deviceInfo.className = 'account-uid-meta';
-                deviceInfo.textContent = 'Device Count: ' + row.active_devices + '/' + row.max_devices +
-                  ' · Activated: ' + (row.activated_at ? new Date(row.activated_at).toLocaleString() : '—') +
-                  (row.status === 'active' ? ' · Gold Features: Video 60s, Private Posts, All Filters (Active)' : '');
-                stack.append(name, uidMeta, verMeta, grantMeta, deviceInfo);
-                td.append(stack);
-              } else {
-                label.className = index === 1 ? 'account-expiry' : 'account-status' + (value === 'Gold' ? ' is-gold' : '');
-                td.append(label);
-              }
-              tr.append(td);
+            const bucket = statusBucket(row);
+
+            // Column 1 — Account + UID: display name on line one, UID on line two (copyable).
+            const accountTd = document.createElement('td');
+            const stack = document.createElement('div'); stack.className = 'account-cell-stack';
+            const name = document.createElement('span'); name.className = 'account-name';
+            const label = document.createElement('span');
+            label.textContent = row.username ? '@' + row.username : row.locket_id;
+            if (bucket === 'active' || bucket === 'active_lab') {
+              const crown = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+              crown.setAttribute('viewBox', '0 0 32 32'); crown.setAttribute('class', 'account-crown'); crown.setAttribute('aria-hidden', 'true');
+              const symbol = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+              symbol.setAttribute('href', '#gold-crown'); crown.append(symbol);
+              name.append(crown);
             }
+            name.append(label);
+            const uidLine = document.createElement('div'); uidLine.className = 'account-uid-line';
+            const uidText = document.createElement('span');
+            uidText.textContent = row.firebase_uid
+              ? row.firebase_uid
+              : (row.invite_token ? 'Đã lấy invite token — chưa xác minh Firebase UID' : 'Chưa liên kết Firebase UID');
+            uidLine.append(uidText);
+            if (row.firebase_uid) {
+              const copyBtn = document.createElement('button');
+              copyBtn.type = 'button'; copyBtn.className = 'uid-copy-btn'; copyBtn.title = 'Copy UID';
+              copyBtn.setAttribute('aria-label', 'Copy UID for ' + row.locket_id);
+              const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+              icon.setAttribute('viewBox', '0 0 24 24'); icon.setAttribute('class', 'ui-icon'); icon.setAttribute('aria-hidden', 'true');
+              const iconPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+              iconPath.setAttribute('d', 'M9 9h10v10H9zM5 15V5h10');
+              icon.append(iconPath); copyBtn.append(icon);
+              copyBtn.onclick = async () => {
+                try { await navigator.clipboard.writeText(row.firebase_uid); copyBtn.classList.add('is-copied'); setTimeout(() => copyBtn.classList.remove('is-copied'), 1500); }
+                catch { notify('Unable to copy UID.', 'error'); }
+              };
+              uidLine.append(copyBtn);
+            }
+            stack.append(name, uidLine); accountTd.append(stack); tr.append(accountTd);
+
+            // Column 2 — Expires at: backend-computed value only, rendered in Asia/Ho_Chi_Minh.
+            const expiryTd = document.createElement('td');
+            const expirySpan = document.createElement('span'); expirySpan.className = 'account-expiry';
+            expirySpan.textContent = formatExpiry(row.expires_date);
+            expiryTd.append(expirySpan); tr.append(expiryTd);
+
+            // Column 3 — Status: label derived only from backend `status` / `grant_basis`.
+            const statusTd = document.createElement('td');
+            const statusBadge = document.createElement('span'); statusBadge.className = 'status-badge is-' + bucket.replace('_', '-');
+            statusBadge.textContent = STATUS_LABELS[bucket];
+            statusTd.append(statusBadge); tr.append(statusTd);
+
+            // Column 4 — Actions: compact icons, rarely-used operations in an overflow menu.
             const actions = document.createElement('td');
-            const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'secondary'; edit.textContent = 'Edit';
-            edit.onclick = () => {
+            const iconWrap = document.createElement('div'); iconWrap.className = 'action-icons';
+            function iconButton(titleText, pathData, onClick) {
+              const b = document.createElement('button');
+              b.type = 'button'; b.className = 'secondary'; b.title = titleText;
+              b.setAttribute('aria-label', titleText + ' · ' + row.locket_id);
+              const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+              icon.setAttribute('viewBox', '0 0 24 24'); icon.setAttribute('class', 'ui-icon'); icon.setAttribute('aria-hidden', 'true');
+              const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+              p.setAttribute('d', pathData); icon.append(p); b.append(icon);
+              b.onclick = async () => {
+                b.disabled = true;
+                try { await onClick(); }
+                catch (e) { notify(e.message, 'error'); }
+                finally { b.disabled = false; }
+              };
+              return b;
+            }
+            function menuButton(titleText, onClick, danger) {
+              const b = document.createElement('button');
+              b.type = 'button'; b.textContent = titleText;
+              if (danger) b.classList.add('is-danger');
+              b.onclick = async () => {
+                closeActionMenu();
+                b.disabled = true;
+                try { await onClick(); }
+                catch (e) { notify(e.message, 'error'); }
+                finally { b.disabled = false; }
+              };
+              return b;
+            }
+            const path = '/admin/accounts/' + encodeURIComponent(row.locket_id);
+            const viewBtn = iconButton('View details', 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', () => viewAccountDetails(row));
+            const editBtn = iconButton('Edit / Renew', 'm15 4 5 5M4 20l5-1L21 7l-5-5L4 14Z', () => {
               $('accountId').value = row.locket_id;
               const date = new Date(row.expires_date);
               $('expiry').value = new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
               openAccountDialog(true);
-            };
-            const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'secondary'; remove.textContent = 'Delete';
-            remove.onclick = async () => {
-              if (!confirm('Delete account ' + row.locket_id + '?')) return;
-              remove.disabled = true;
-              try { await api('/admin/accounts/' + encodeURIComponent(row.locket_id), { method: 'DELETE' }); await load(); }
-              catch (error) { $('adminMessage').textContent = error.message; }
-              finally { remove.disabled = false; }
-            };
-            const check = document.createElement('button'); check.type = 'button'; check.className = 'secondary'; check.textContent = 'Check API';
-            check.onclick = async () => {
-              check.disabled = true;
-              try {
+            });
+            const moreBtn = iconButton('More actions', 'M12 6a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm0 7.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm0 7.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z', async () => {
+              const wasOpenForThisRow = openActionMenu && moreBtn._popover === openActionMenu;
+              closeActionMenu();
+              if (wasOpenForThisRow) return;
+              const popover = document.createElement('div'); popover.className = 'action-menu-popover';
+              const renewBtn = menuButton('Gia hạn quyền nội bộ (Renew)', async () => {
+                const base = Date.parse(row.expires_date) > Date.now() ? new Date(row.expires_date) : new Date();
+                const input = prompt('Gia hạn thêm bao nhiêu ngày?', '30');
+                const addDays = Number(input);
+                if (!input || !Number.isFinite(addDays) || addDays <= 0) return;
+                const newExpiry = new Date(base.getTime() + addDays * 86400000).toISOString();
+                await api(path + '/activate', { method: 'POST', body: JSON.stringify({ expires_date: newExpiry }) });
+                notify('Đã gia hạn quyền nội bộ cho ' + row.locket_id + '.', 'success');
+                await load();
+              });
+              renewBtn.disabled = !canGrantUid;
+              const activateBtn = menuButton('Kích hoạt quyền nội bộ (Activate)', async () => {
+                await api(path + '/activate', { method: 'POST', body: JSON.stringify({ expires_date: row.expires_date }) });
+                notify('Đã kích hoạt quyền nội bộ cho ' + row.locket_id + '.', 'success');
+                await load();
+              });
+              activateBtn.disabled = !canGrantUid || row.status === 'active' || Date.parse(row.expires_date) <= Date.now();
+              const revokeBtn = menuButton('Thu hồi quyền nội bộ (Revoke)', async () => {
+                const reason = prompt('Lý do thu hồi Gold');
+                if (!reason?.trim()) return;
+                await api(path + '/revoke', { method: 'POST', body: JSON.stringify({ reason: reason.trim() }) });
+                notify('Đã thu hồi quyền nội bộ của ' + row.locket_id + '.', 'success');
+                await load();
+              });
+              revokeBtn.disabled = row.status === 'revoked';
+              const checkBtn = menuButton('Kiểm tra trạng thái (Check status)', async () => {
                 const targetId = row.firebase_uid || row.locket_id;
                 const result = await api('/v1/subscribers/' + encodeURIComponent(targetId));
-                $('adminMessage').textContent = 'API result for ' + targetId + ': ' + (result.subscriber.entitlements.Gold ? 'Gold access is ACTIVE.' : 'no active Gold entitlement.');
-              } catch (error) { $('adminMessage').textContent = error.message; }
-              finally { check.disabled = false; }
-            };
-            for (const [button, pathData] of [
-              [edit, 'm15 4 5 5M4 20l5-1L21 7l-5-5L4 14Z'],
-              [check, 'm9 8-4 4 4 4m6-8 4 4-4 4'],
-              [remove, 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7'],
-            ]) {
-              button.title = button.textContent;
-              button.setAttribute('aria-label', button.textContent + ' · ' + row.locket_id);
-              const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-              icon.setAttribute('viewBox', '0 0 24 24'); icon.setAttribute('class', 'ui-icon'); icon.setAttribute('aria-hidden', 'true');
-              const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-              path.setAttribute('d', pathData); icon.append(path); button.replaceChildren(icon);
-            }
-            const path = '/admin/accounts/' + encodeURIComponent(row.locket_id);
-            const activate = actionButton('Activate Gold', async () => {
-              await api(path + '/activate', {method: 'POST', body: JSON.stringify({expires_date: row.expires_date})});
-              await load();
+                notify('API result for ' + targetId + ': ' + (result.subscriber.entitlements.Gold ? 'Gold access is ACTIVE.' : 'no active Gold entitlement.'), 'success');
+              });
+              const featuresBtn = menuButton('Gold Features', () => features(row));
+              const devicesBtn = menuButton('Devices', () => devices(row));
+              const deleteBtn = menuButton('Xóa tài khoản (Delete)', async () => {
+                if (!confirm('Delete account ' + row.locket_id + '?')) return;
+                await api('/admin/accounts/' + encodeURIComponent(row.locket_id), { method: 'DELETE' });
+                notify('Đã xóa tài khoản ' + row.locket_id + '.', 'success');
+                await load();
+              }, true);
+              popover.append(renewBtn, activateBtn, revokeBtn, checkBtn, featuresBtn, devicesBtn, deleteBtn);
+              iconWrap.append(popover);
+              openActionMenu = popover;
+              moreBtn._popover = popover;
             });
-            activate.disabled = !canGrantUid || row.status === 'active' || Date.parse(row.expires_date) <= Date.now();
-            const revoke = actionButton('Revoke Gold', async () => {
-              const reason = prompt('Lý do thu hồi Gold');
-              if (!reason?.trim()) return;
-              await api(path + '/revoke', {method: 'POST', body: JSON.stringify({reason: reason.trim()})});
-              await load();
-            });
-            revoke.disabled = row.status === 'revoked';
-            edit.title = 'Edit / Renew';
-            const featBtn = actionButton('Gold Features', () => features(row));
-            featBtn.classList.add('gold-action-pill');
-            const devBtn = actionButton('Devices', () => devices(row));
-            devBtn.classList.add('gold-action-pill');
-            actions.append(edit, check, activate, revoke, featBtn, devBtn, remove);
-            tr.append(actions); body.append(tr);
+            iconWrap.append(viewBtn, editBtn, moreBtn);
+            iconWrap.addEventListener('click', e => e.stopPropagation());
+            actions.append(iconWrap); tr.append(actions); body.append(tr);
           }
-          if (!rows.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 5; td.textContent = 'No accounts yet.'; tr.append(td); body.append(tr); }
+          if (!rows.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 4; td.textContent = 'No accounts yet.'; tr.append(td); body.append(tr); }
           $('previous').disabled = skip === 0; $('next').disabled = rows.length < limit || skip + limit > 10000;
           $('page').textContent = 'Page ' + (skip / limit + 1);
         }
@@ -2490,10 +3142,52 @@
           b.onclick = async () => {
             b.disabled = true;
             try { await handler(); }
-            catch (e) { $($('labDetails').open ? 'detailsMessage' : 'adminMessage').textContent = e.message; }
+            catch (e) { notify(e.message, 'error'); }
             finally { b.disabled = false; }
           };
           return b;
+        }
+        async function viewAccountDetails(row) {
+          const panel = detailPanel('ACCOUNT DETAILS · ' + row.locket_id);
+          const sourceLabel = row.uid_source === 'public_share_link' ? 'Public Locket Share Link'
+            : row.uid_source === 'verified_provider' ? 'Verified Provider'
+            : row.uid_source === 'verified_cache' ? 'Verified Cache'
+            : row.uid_source === 'payment_subject' ? 'Verified Payment Transaction'
+            : row.verification_source || 'None';
+          const isVerifiedUid = row.verification_status === 'verified_uid' && Boolean(row.firebase_uid);
+          const isPublicDerivedUid = Boolean(row.firebase_uid) && (row.uid_assurance === 'public_derived' || row.verification_source === 'locket_public_share_link');
+          const assuranceLabel = isVerifiedUid ? 'Independently Verified'
+            : isPublicDerivedUid ? 'Public Derived'
+            : row.firebase_uid ? 'Unverified Manual' : 'None';
+          const grantBasisLabel = row.grant_basis === 'independently_verified' ? 'Independently Verified'
+            : row.grant_basis === 'verified_payment' ? 'Verified Payment Transaction'
+            : row.grant_basis === 'admin_authorized_public_uid' ? 'Admin Authorized Internal (Lab)'
+            : 'Not issued';
+          for (const [k, v] of [
+            ['Account', row.username ? '@' + row.username + ' (' + row.locket_id + ')' : row.locket_id],
+            ['Firebase UID', row.firebase_uid || 'Not found'],
+            ['UID Resolution', row.firebase_uid ? 'Found' : (row.uid_resolution_status || 'Not Found')],
+            ['UID Source', sourceLabel],
+            ['UID Assurance', assuranceLabel],
+            ['Status', STATUS_LABELS[statusBucket(row)]],
+            ['Grant Basis', grantBasisLabel],
+            ['Expires at (ICT)', formatExpiry(row.expires_date)],
+            ['Activated at', row.activated_at ? formatExpiry(row.activated_at) : '—'],
+            ['Devices', row.active_devices + ' / ' + row.max_devices + ' active'],
+            ['Invite token', row.invite_token || '—'],
+            ['Notes', row.notes || '—'],
+          ]) {
+            const p = document.createElement('p'); p.className = 'note';
+            const strong = document.createElement('strong'); strong.textContent = k + ': ';
+            p.append(strong, document.createTextNode(v));
+            panel.append(p);
+          }
+          const btnRow = document.createElement('div'); btnRow.className = 'row';
+          btnRow.append(
+            actionButton('Open Gold Features', () => features(row)),
+            actionButton('Open Devices', () => devices(row)),
+          );
+          panel.append(btnRow);
         }
         function detailPanel(title) {
           $('labDetailsTitle').textContent = title;
@@ -2556,7 +3250,7 @@
           const panel = detailPanel('DEVICE & PROFILE MANAGEMENT · ' + row.locket_id);
           const summaryP = document.createElement('p');
           summaryP.className = 'note';
-          summaryP.textContent = 'NextDNS: ' + (pki.nextdns_id || 'Not configured') +
+          summaryP.textContent = 'DoH Endpoint: ' + (pki.doh_server_url || pki.nextdns_id || 'Not configured') +
             ' · Root CA: ' + (pki.valid ? 'Loaded' : (pki.configured ? 'Invalid' : 'Not loaded')) +
             (pki.sha256_fingerprint ? ' · CA Fingerprint: SHA256: ' + pki.sha256_fingerprint : '');
           panel.append(summaryP);
@@ -2569,9 +3263,9 @@
             $('detailsMessage').textContent = 'Device token (shown once): ' + device.device_token;
           }));
           const modeDefs = [
-            ['dns_only', 'DNS only (NextDNS DoH — 1 payload)'],
-            ['lab_ca', 'Root CA + DNS — Research Lab (2 payloads)'],
-            ['scoped_lab', 'Scoped Lab DNS + Root CA (Split-DNS + CA)'],
+            ['dns_only', 'DNS only (DoH Gateway — 1 payload)'],
+            ['lab_ca', 'Root CA + DoH — Research Lab (2 payloads)'],
+            ['scoped_lab', 'Scoped Lab DoH + Root CA (Split-DNS + CA)'],
           ];
           for (const device of list) {
             const card = document.createElement('div');
@@ -2637,7 +3331,8 @@
             'SHA256 Fingerprint: ' + (pki.sha256_fingerprint || (pki.certificate && pki.certificate.sha256_fingerprint) || '—'),
             'Valid From: ' + (pki.valid_from || (pki.certificate && pki.certificate.not_valid_before_utc) || '—'),
             'Valid Until: ' + (pki.valid_until || (pki.certificate && pki.certificate.not_valid_after_utc) || '—'),
-            'NextDNS ID: ' + (pki.nextdns_id || '—') + (pki.doh_server_url ? ' (' + pki.doh_server_url + ')' : ''),
+            'DoH Server URL: ' + (pki.doh_server_url || '—') + (pki.nextdns_id ? ' (Legacy NextDNS ID: ' + pki.nextdns_id + ')' : ''),
+            'Lab Scoped Domains: ' + ((pki.lab_scoped_domains || []).join(', ') || '—'),
             'DNS-only Profile: ' + (pki.dns_only_ready ? 'Ready' : 'Unavailable'),
             'CA + DNS Lab Profile: ' + (pki.lab_ca_ready ? 'Ready' : 'Unavailable' + (pki.profile_options?.lab_ca?.reason ? ' (' + pki.profile_options.lab_ca.reason + ')' : '')),
           ];
@@ -2668,12 +3363,23 @@
         }
         async function showSystemHealthAndLogs() {
           const [health, logs] = await Promise.all([api('/api/health', {}, false), api('/admin/logs?limit=20')]);
-          const panel = detailPanel('SYSTEM HEALTH, NEXTDNS & AUDIT LOGS');
+          const panel = detailPanel('SYSTEM HEALTH, DOH GATEWAY & AUDIT LOGS');
           const hp = document.createElement('p');
           hp.textContent = 'System: ' + health.status + ' · Database: ' + health.database +
-            ' · NextDNS: ' + (health.nextdns_id || 'None') +
+            ' · DoH Mode: ' + (health.doh_mode || 'unknown') + ' (' + (health.doh_server_url || health.nextdns_id || 'None') + ')' +
+            ' · Target IP: ' + (health.lab_dns_target_ip || '127.0.0.1') +
             ' · Root CA Loaded: ' + (health.root_ca_loaded ? 'YES (' + health.root_ca_sha256 + ')' : 'NO');
           panel.append(hp);
+          for (const req of (logs.lab_requests || [])) {
+            const item = document.createElement('p');
+            item.className = 'note';
+            if (req.source === 'doh_gateway') {
+              item.textContent = ['[DoH]', req.timestamp, req.method, 'qname=' + req.qname, 'rcode=' + req.rcode, 'ip=' + (req.answer_ip || '—'), (req.latency_ms || 0) + 'ms'].join(' · ');
+            } else {
+              item.textContent = ['[Lab API]', req.timestamp, req.method, req.endpoint, 'status=' + req.computed_status, (req.latency_ms || 0) + 'ms'].join(' · ');
+            }
+            panel.append(item);
+          }
           for (const entry of (logs.audit_logs || [])) {
             const item = document.createElement('p');
             item.className = 'note';
@@ -2681,15 +3387,60 @@
             panel.append(item);
           }
         }
-        if ($('openPkiStatus')) $('openPkiStatus').onclick = () => showPkiStatusPanel().catch(e => { $('adminMessage').textContent = e.message; });
-        if ($('openSystemHealth')) $('openSystemHealth').onclick = () => showSystemHealthAndLogs().catch(e => { $('adminMessage').textContent = e.message; });
+        async function showInvitesPanel() {
+          const data = await api('/admin/invites');
+          const panel = detailPanel('INVITE CODES MANAGEMENT (MÃ MỜI KÍCH HOẠT GOLD)');
+          const createRow = document.createElement('div');
+          createRow.className = 'row';
+          createRow.append(
+            actionButton('+ Tạo Mã Mời Mới', async () => {
+              const code = prompt('Nhập mã mời tùy chỉnh (để trống nếu muốn tạo mã COC-... ngẫu nhiên):', '');
+              if (code === null) return;
+              const maxStr = prompt('Số lượt kích hoạt tối đa:', '50');
+              if (maxStr === null) return;
+              const note = prompt('Ghi chú mã mời:', 'Mã mời bạn bè kích hoạt Locket Gold') || '';
+              await api('/admin/invites', {
+                method: 'POST',
+                body: JSON.stringify({ code: code.trim() || null, max_uses: Math.max(1, parseInt(maxStr, 10) || 10), note }),
+              });
+              await showInvitesPanel();
+              $('detailsMessage').textContent = 'Đã tạo mã mời mới thành công!';
+            })
+          );
+          panel.append(createRow);
+          for (const inv of (data.invites || [])) {
+            const card = document.createElement('div');
+            card.className = 'editor-panel';
+            const p = document.createElement('p');
+            const usedUsers = Array.isArray(inv.used_by) && inv.used_by.length ? ' · Đã dùng bởi: @' + inv.used_by.join(', @') : '';
+            p.textContent = 'Mã: ' + inv.code + ' · Lượt dùng: ' + (inv.used_count || 0) + '/' + (inv.max_uses || 1) +
+              (inv.note ? ' · ' + inv.note : '') + usedUsers;
+            card.append(p);
+            const act = document.createElement('div');
+            act.className = 'row';
+            act.append(
+              actionButton('Xóa mã ' + inv.code, async () => {
+                if (!confirm('Xóa mã mời ' + inv.code + '?')) return;
+                await api('/admin/invites/' + encodeURIComponent(inv.code), { method: 'DELETE' });
+                await showInvitesPanel();
+              })
+            );
+            card.append(act);
+            panel.append(card);
+          }
+        }
+        if ($('openInvitesPanel')) $('openInvitesPanel').onclick = () => showInvitesPanel().catch(e => { notify(e.message, 'error'); });
+        if ($('openPkiStatus')) $('openPkiStatus').onclick = () => showPkiStatusPanel().catch(e => { notify(e.message, 'error'); });
+        if ($('openSystemHealth')) $('openSystemHealth').onclick = () => showSystemHealthAndLogs().catch(e => { notify(e.message, 'error'); });
         if ($('accountSearch')) {
           let searchTimer;
           $('accountSearch').addEventListener('input', () => {
             clearTimeout(searchTimer);
-            searchTimer = setTimeout(() => { skip = 0; load().catch(e => { $('adminMessage').textContent = e.message; }); }, 220);
+            searchTimer = setTimeout(() => { skip = 0; load().catch(e => { notify(e.message, 'error'); }); }, 220);
           });
         }
+        if ($('statusFilter')) $('statusFilter').addEventListener('change', () => { skip = 0; load().catch(e => { notify(e.message, 'error'); }); });
+        if ($('sortByExpiry')) $('sortByExpiry').addEventListener('change', () => { skip = 0; load().catch(e => { notify(e.message, 'error'); }); });
         async function enter() {
           if (!session || !Number.isFinite(Date.parse(session.expires_at)) || Date.parse(session.expires_at) <= Date.now()) { clearSession(); return; }
           const admin = await api('/api/admin/me');
@@ -2747,8 +3498,8 @@
           }
           finally { $('save').disabled = false; }
         };
-        $('previous').onclick = async () => { skip = Math.max(0, skip - limit); try { await load(); } catch (error) { $('adminMessage').textContent = error.message; } };
-        $('next').onclick = async () => { skip += limit; try { await load(); } catch (error) { $('adminMessage').textContent = error.message; } };
+        $('previous').onclick = async () => { skip = Math.max(0, skip - limit); try { await load(); } catch (error) { notify(error.message, 'error'); } };
+        $('next').onclick = async () => { skip += limit; try { await load(); } catch (error) { notify(error.message, 'error'); } };
         $('logout').onclick = async () => {
           $('logout').disabled = true;
           try { await api('/api/admin/logout', { method: 'POST' }); clearSession(); $('loginMessage').textContent = 'You have signed out.'; }

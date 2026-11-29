@@ -35,7 +35,7 @@ IdentityResolutionStatus = Literal[
     'unverified',
 ]
 UidResolutionStatus = Literal['found', 'not_found', 'lookup_error', 'conflict', 'pending']
-UidSource = Literal['public_share_link', 'verified_provider', 'verified_cache', 'admin_manual_input', 'none']
+UidSource = Literal['payment_subject', 'public_share_link', 'verified_provider', 'verified_cache', 'admin_manual_input', 'none']
 UidAssurance = Literal['public_derived', 'independently_verified', 'unverified_manual', 'none']
 GrantBasis = Literal['independently_verified', 'admin_authorized_public_uid', 'none']
 AccountResultCode = Literal[
@@ -64,6 +64,18 @@ def normalize_expiry(value) -> datetime:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError('expires_date must be a date or a datetime with timezone')
     return value.astimezone(timezone.utc)
+
+
+def has_verified_payment(record: dict) -> bool:
+    return (
+        record.get('grant_basis') == 'verified_payment'
+        and bool(record.get('store_transaction_id'))
+        and (record.get('payment_trust_anchor'), record.get('payment_trust_level')) in {
+            ('lab_internal_sandbox_key', 'lab_simulated_jws'),
+            ('x5c_pinned_root_ca', 'x5c_chain_verified'),
+            ('revenuecat_webhook_token', 'webhook_authenticated'),
+        }
+    )
 
 
 def compute_entitlement_status(account: dict | None, now: datetime | None = None) -> tuple[EntitlementStatus, datetime | None]:
@@ -131,7 +143,7 @@ def compute_entitlement_status(account: dict | None, now: datetime | None = None
             and len(fb_val.strip()) == 28
             and fb_val.strip().isalnum()
         )
-        if not (is_indep_verified or is_admin_public_grant):
+        if not (is_indep_verified or is_admin_public_grant or has_verified_payment(account)):
             return 'pending', eff_expiry
 
     return 'active', eff_expiry
@@ -384,8 +396,14 @@ class TestResultInput(BaseModel):
     dns_verified: bool = False
     tls_verified: bool = False
     mock_entitlement_active: bool = False
+    normal_features_intact: bool = False
+    ui_gold_displayed: bool = False
+    functional_gold_authorized: bool = False
+    blocker_reason: str | None = Field(default=None, max_length=512)
+    evidence_source: Literal['backend_lab', 'authorized_ios_build', 'official_subscription'] = 'backend_lab'
+    evidence_reference: str | None = Field(default=None, min_length=1, max_length=512)
     observed_client_state: str = Field(min_length=1, max_length=512)
-    verdict: Literal['VERIFIED', 'PARTIALLY_VERIFIED', 'NOT_VERIFIED', 'FAILED'] = 'NOT_VERIFIED'
+    verdict: Literal['VERIFIED', 'PARTIALLY_VERIFIED', 'NOT_VERIFIED', 'FAILED', 'BLOCKED'] = 'NOT_VERIFIED'
 
 
 def subscriber_response(account_id: str, account: dict | None, now: datetime | None = None) -> dict:
@@ -395,10 +413,14 @@ def subscriber_response(account_id: str, account: dict | None, now: datetime | N
     active = (status == 'active' and expiry is not None)
     entitlement_expires = expiry.isoformat().replace('+00:00', 'Z') if active and expiry else None
 
-    product_id = "com.locket.gold.yearly"
+    record = account or {}
+    trust_level = record.get('payment_trust_level')
+    transaction_id = record.get('store_transaction_id')
+    has_transaction = bool(transaction_id and trust_level in {'lab_simulated_jws', 'x5c_chain_verified', 'webhook_authenticated'})
+    product_id = record.get('product_identifier') or 'lab_gold'
     now_str = now.isoformat().replace('+00:00', 'Z')
-    purchase_str = "2026-01-01T00:00:00Z"
-    if isinstance(account, dict) and isinstance(account.get('purchase_date'), datetime):
+    purchase_str = None
+    if has_transaction and isinstance(record.get('purchase_date'), datetime):
         purchase_str = account['purchase_date'].astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
 
     grace_str = None
@@ -409,53 +431,180 @@ def subscriber_response(account_id: str, account: dict | None, now: datetime | N
         except (ValueError, TypeError):
             grace_str = None
 
+    now_ms = int(now.timestamp() * 1000)
+
     entitlement = {
         'expires_date': entitlement_expires,
         'grace_period_expires_date': grace_str,
         'product_identifier': product_id,
         'purchase_date': purchase_str,
-    } if active else None
-
-    pro_entitlement = {
-        'expires_date': entitlement_expires,
-        'grace_period_expires_date': grace_str,
-        'product_identifier': 'locket_1600_1y',
-        'purchase_date': purchase_str,
-    } if active else None
-
-    sub_payload = {
-        'auto_resume_date': None,
-        'billing_issues_detected_at': None,
-        'expires_date': entitlement_expires,
-        'grace_period_expires_date': grace_str,
-        'is_sandbox': False,
         'original_purchase_date': purchase_str,
-        'purchase_date': purchase_str,
-        'ownership_type': 'PURCHASED',
-        'period_type': 'normal',
-        'refunded_at': None,
-        'store': 'app_store',
-        'unsubscribe_detected_at': None,
     } if active else None
 
-    subscriptions = {
-        product_id: sub_payload,
-        'locket_1600_1y': dict(sub_payload),
-    } if active and sub_payload else {}
+    subscriptions = {}
+    if active and has_transaction:
+        subscriptions[product_id] = {
+            'expires_date': entitlement_expires,
+            'purchase_date': purchase_str,
+            'is_sandbox': record.get('payment_environment') != 'Production',
+            'store': record.get('payment_store') or 'lab',
+            'store_transaction_id': transaction_id,
+        }
+
+    subscriber_attributes = {
+        '$badge': {'value': 'locket_gold', 'updated_at_ms': now_ms},
+        'profile_badge': {'value': 'locket_gold', 'updated_at_ms': now_ms},
+        'gold_badge': {'value': 'true', 'updated_at_ms': now_ms},
+    } if active else {}
+    if active and purchase_str:
+        for name in ('gold_since', '$gold_since', 'gold_member_since'):
+            subscriber_attributes[name] = {'value': purchase_str, 'updated_at_ms': now_ms}
+    if active and isinstance(account, dict):
+        wf = account.get('widget_frame')
+        if isinstance(wf, dict) and wf.get('frame_id'):
+            subscriber_attributes['widget_frame'] = {'value': str(wf.get('frame_id')), 'updated_at_ms': now_ms}
+        cs = account.get('caption_style')
+        if isinstance(cs, dict) and cs.get('text'):
+            subscriber_attributes['caption_text'] = {'value': str(cs.get('text')), 'updated_at_ms': now_ms}
 
     return {
         'request_date': now_str,
-        'request_date_ms': int(now.timestamp() * 1000),
+        'request_date_ms': now_ms,
         'subscriber': {
+            'aliases': [account_id],
+            'app_user_id': account_id,
             'original_app_user_id': account_id,
-            'original_application_version': '1.0',
+            'original_application_version': None,
             'non_subscriptions': {},
             'other_purchases': {},
             'first_seen': now_str,
             'last_seen': now_str,
-            'entitlements': {'Gold': entitlement, 'pro': pro_entitlement} if active else {},
+            'entitlements': {
+                'Gold': entitlement,
+                'gold': dict(entitlement),
+                'locket_gold': dict(entitlement),
+                'profile_badge': dict(entitlement),
+                'pro': dict(entitlement),
+            } if active and entitlement else {},
+            'subscriber_attributes': subscriber_attributes,
             'subscriptions': subscriptions,
-            'management_url': 'https://apps.apple.com/account/subscriptions' if active else None,
+            'management_url': None,
             'original_purchase_date': purchase_str,
         },
     }
+
+
+DEFAULT_INVITE_CODE = 'COC-CON6EMEYG'
+
+GOLD_PACKAGES_CATALOG = [
+    {
+        'id': 'pkg_lifetime',
+        'code': 'LIFETIME',
+        'name': 'Gói Gold Lab dài hạn',
+        'price': 0,
+        'original_price': 599000,
+        'duration_days': 9999,
+        'badge': '9.999 ngày',
+        'features': [
+            'Quay & đăng video khoảnh khắc dài 60 giây',
+            'Mở khóa toàn bộ nhãn dán & bộ lọc cao cấp',
+            'Đăng khoảnh khắc riêng tư & Huy hiệu Locket Gold',
+            'Đổi khung viền widget & Studio Caption màu Gradient',
+        ],
+    },
+    {
+        'id': 'pkg_1_year',
+        'code': '1_YEAR',
+        'name': 'Gói Locket Gold 1 Năm',
+        'price': 0,
+        'original_price': 399000,
+        'duration_days': 365,
+        'badge': 'Ưu đãi lớn',
+        'features': [
+            'Quay & đăng video khoảnh khắc dài 60 giây',
+            'Tự động gia hạn không gián đoạn dịch vụ',
+            'Tùy biến khung viền widget & Caption màu',
+            'Bảo hành xuyên suốt 365 ngày',
+        ],
+    },
+    {
+        'id': 'pkg_1_month',
+        'code': '1_MONTH',
+        'name': 'Gói Locket Gold 1 Tháng',
+        'price': 0,
+        'original_price': 79000,
+        'duration_days': 30,
+        'badge': 'Tiết kiệm',
+        'features': [
+            'Quay & đăng video khoảnh khắc dài 60 giây',
+            'Mở khóa toàn bộ nhãn dán & biểu tượng cảm xúc',
+            'Đổi khung viền widget & Caption màu',
+        ],
+    },
+]
+
+GOLD_FRAMES_CATALOG = [
+    {'frame_id': 'frame_royal_gold', 'name': 'Hoàng Gia Gold', 'category': 'luxury', 'badge': 'VIP Gold', 'colors': ['#FFE066', '#D97706']},
+    {'frame_id': 'frame_sukuna', 'name': 'Sukuna Domain', 'category': 'cyber', 'badge': 'Anime Hot', 'colors': ['#ED213A', '#93291E']},
+    {'frame_id': 'frame_nezuko', 'name': 'Nezuko Pink', 'category': 'cute', 'badge': 'Cute', 'colors': ['#FF758C', '#FF7EB3']},
+    {'frame_id': 'frame_hello_kitty', 'name': 'Hello Kitty Kawaii', 'category': 'cute', 'badge': 'Kawaii', 'colors': ['#F857A6', '#FF5858']},
+    {'frame_id': 'frame_cyberpunk', 'name': 'Cyberpunk Neon', 'category': 'cyber', 'badge': 'Cyber', 'colors': ['#8A2387', '#E94057']},
+    {'frame_id': 'frame_rose_luxury', 'name': 'Rosé Luxury', 'category': 'luxury', 'badge': 'Luxury', 'colors': ['#FA709A', '#FEE140']},
+    {'frame_id': 'frame_20_10', 'name': 'Lễ Hội 20/10', 'category': 'holiday', 'badge': 'Lễ Hội', 'colors': ['#8E2DE2', '#4A00E0']},
+    {'frame_id': 'frame_shin', 'name': 'Shin Cậu Bé Bút Chì', 'category': 'cute', 'badge': 'Fun', 'colors': ['#11998E', '#38EF7D']},
+]
+
+GOLD_CAPTION_PALETTES = [
+    {'name': 'Hoàng Gia Gold', 'colors': ['#FFE066', '#D97706'], 'text_color': '#1C1C1E'},
+    {'name': 'Cyberpunk', 'colors': ['#8A2387', '#E94057'], 'text_color': '#FFFFFF'},
+    {'name': 'Đại Dương Xanh', 'colors': ['#00C0FF', '#42E695'], 'text_color': '#FFFFFF'},
+    {'name': 'Rosé Luxury', 'colors': ['#FF758C', '#FF7EB3'], 'text_color': '#FFFFFF'},
+    {'name': 'Ngọc Lục Bảo', 'colors': ['#11998E', '#38EF7D'], 'text_color': '#FFFFFF'},
+    {'name': 'Tím Quyền Lực', 'colors': ['#8E2DE2', '#4A00E0'], 'text_color': '#FFFFFF'},
+    {'name': 'Đen Nhám', 'colors': ['#232526', '#414345'], 'text_color': '#FFFFFF'},
+    {'name': 'Cực Quang', 'colors': ['#00F260', '#0575E6'], 'text_color': '#FFFFFF'},
+    {'name': 'Hoàng Hôn Hồng', 'colors': ['#FA709A', '#FEE140'], 'text_color': '#1C1C1E'},
+    {'name': 'Midnight Blue', 'colors': ['#0F2027', '#2C5364'], 'text_color': '#FFFFFF'},
+    {'name': 'Candy Mint', 'colors': ['#D4FC79', '#96E6A1'], 'text_color': '#1C1C1E'},
+    {'name': 'Vampire Red', 'colors': ['#ED213A', '#93291E'], 'text_color': '#FFFFFF'},
+    {'name': 'Lavender Dream', 'colors': ['#667EEA', '#764BA2'], 'text_color': '#FFFFFF'},
+    {'name': 'Citrus Fresh', 'colors': ['#F7971E', '#FFD200'], 'text_color': '#1C1C1E'},
+    {'name': 'Neon Cyan', 'colors': ['#00F0FF', '#0072FF'], 'text_color': '#FFFFFF'},
+    {'name': 'Cherry Blossom', 'colors': ['#F857A6', '#FF5858'], 'text_color': '#FFFFFF'},
+]
+
+GOLD_TRENDING_CAPTIONS = [
+    {'category': 'Bá Khí & Triệu View', 'text': 'Siêu cấp bá khí', 'icon': '🔥', 'colors': ['#F12711', '#F5AF19'], 'text_color': '#FFFFFF'},
+    {'category': 'Bá Khí & Triệu View', 'text': 'Đẹp trai có gì sai', 'icon': '👑', 'colors': ['#FFE066', '#D97706'], 'text_color': '#1C1C1E'},
+    {'category': 'Bá Khí & Triệu View', 'text': 'Oách xà lách', 'icon': '✨', 'colors': ['#11998E', '#38EF7D'], 'text_color': '#FFFFFF'},
+    {'category': 'Gen Z & Hài Hước', 'text': 'Ủa alo', 'icon': '📞', 'colors': ['#4E54C8', '#8F94FB'], 'text_color': '#FFFFFF'},
+    {'category': 'Gen Z & Hài Hước', 'text': 'Mắc cỡ quá hai ơi', 'icon': '🫣', 'colors': ['#F857A6', '#FF5858'], 'text_color': '#FFFFFF'},
+    {'category': 'Tình Cảm & Thả Thính', 'text': 'Yeuu Emm', 'icon': '💖', 'colors': ['#FF758C', '#FF7EB3'], 'text_color': '#FFFFFF'},
+    {'category': 'Tình Cảm & Thả Thính', 'text': 'Yeuu Anhh', 'icon': '💙', 'colors': ['#00C0FF', '#42E695'], 'text_color': '#FFFFFF'},
+    {'category': 'Đi Làm & Deadline', 'text': 'Deadline dí tụt quần', 'icon': '🔥', 'colors': ['#FF512F', '#DD2476'], 'text_color': '#FFFFFF'},
+    {'category': 'Đi Làm & Deadline', 'text': 'Tiền đâu mà tiêu', 'icon': '💸', 'colors': ['#0BA360', '#3CBA92'], 'text_color': '#FFFFFF'},
+]
+
+
+class GoldActivateInviteInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    username: str = Field(min_length=1, max_length=256)
+    package_code: Literal['LIFETIME', '1_YEAR', '1_MONTH'] = 'LIFETIME'
+    invite_code: str = Field(min_length=2, max_length=64)
+
+
+class GoldCustomizeInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    username: str = Field(min_length=1, max_length=256)
+    frame_id: str | None = Field(default=None, max_length=64)
+    caption_text: str | None = Field(default=None, max_length=120)
+    caption_icon: str | None = Field(default=None, max_length=8)
+    caption_colors: list[str] | None = Field(default=None, max_length=3)
+    caption_text_color: str | None = Field(default=None, max_length=16)
+
+
+class InviteCreateInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    code: str | None = Field(default=None, max_length=32)
+    max_uses: int = Field(default=10, ge=1, le=100000)
+    note: str = Field(default='', max_length=128)

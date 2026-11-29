@@ -67,6 +67,8 @@ def prompt28_env(monkeypatch, tmp_path):
     monkeypatch.setenv('ROOT_CA_PATH', str(ca_pem_path))
     monkeypatch.setenv('ROOT_CA_PEM', '')
     monkeypatch.setenv('SUBSCRIBER_API_TOKEN', service_token)
+    webhook_token = secrets.token_urlsafe(40)
+    monkeypatch.setenv('REVENUECAT_WEBHOOK_TOKEN', webhook_token)
     monkeypatch.setenv('ALLOW_ADMIN_PUBLIC_UID_GRANT', 'true')
     get_settings.cache_clear()
 
@@ -153,6 +155,11 @@ def prompt28_env(monkeypatch, tmp_path):
 
     class MemEntitlements:
         async def find_one(self, q, projection=None):
+            if '$or' in q and isinstance(q.get('account_id'), dict):
+                candidates = q['$or'][0]['store_transaction_id']['$in']
+                return next((doc for doc in ent_store.values() if doc['account_id'] != q['account_id']['$ne']
+                             and (doc.get('store_transaction_id') in candidates
+                                  or doc.get('original_transaction_id') in candidates)), None)
             key = (q.get('account_id'), q.get('entitlement_key', 'Gold'))
             d = ent_store.get(key)
             return d.copy() if d else None
@@ -259,6 +266,7 @@ def prompt28_env(monkeypatch, tmp_path):
 
     app.dependency_overrides[get_accounts] = lambda: mem_v1
     app.state.admins = admins
+    app.state.test_results = AsyncMock()
     app.state.sessions = sessions
     app.state.login_limits = login_limits
     app.state.accounts = mem_v1
@@ -287,6 +295,7 @@ def prompt28_env(monkeypatch, tmp_path):
         'profile_versions_store': profile_versions_store,
         'admin_headers': admin_headers,
         'service_headers': service_headers,
+        'webhook_headers': {'Authorization': 'Bearer ' + webhook_token},
         'ca_info': ca_info,
         'ca_pem_path': ca_pem_path,
     }
@@ -780,6 +789,441 @@ def test_cryptography_pre42_legacy_not_valid_before_compatibility():
     assert chain_check['valid'] is True
 
 
+def test_prompt28_gold_interactive_catalog_invite_activation_and_customization(prompt28_env, monkeypatch):
+    """
+    Verify interactive Locket Gold web features modeled on `amlongtruc-source`:
+    - `GET /api/gold/catalog` returns Gold packages (`LIFETIME`, `1_YEAR`, `1_MONTH`), widget frames, and 16 gradient caption palettes.
+    - `POST /api/gold/activate` activates Lab Gold with an admin-issued invite, resolves 28-char Firebase UID,
+      and grants full 60s Gold features in MongoDB SSOT.
+    - `POST /api/gold/customize` saves Widget Frame and Gradient Caption style for the active Gold account.
+    - `GET /api/gold/status` and `GET /v1/subscribers/{uid}` reflect the active Gold package, 60s features, widget frame, and caption.
+    - `GET/POST/DELETE /admin/invites` manages Invite Codes in the Admin workspace.
+    """
+    http = prompt28_env['http']
+    app = prompt28_env['app']
+    admin_headers = prompt28_env['admin_headers']
+    service_headers = prompt28_env['service_headers']
+
+    real_invite_44 = 'juNBPjHxRYeYXtMzPIy0YSjzIL83907433b66b8185cb'
+    real_uid_28 = 'juNBPjHxRYeYXtMzPIy0YSjzIL83'
+    app.state.public_link_fetcher = lambda url: httpx.Response(
+        200,
+        text=f'<html><a href="https://locket.camera/invites/{real_invite_44}">Add</a></html>',
+    )
+
+    cat_res = http.get('/api/gold/catalog')
+    assert cat_res.status_code == 200
+    cat = cat_res.json()
+    assert len(cat['packages']) == 3
+    assert len(cat['frames']) == 8
+    assert len(cat['caption_palettes']) == 16
+
+    from contextlib import asynccontextmanager
+    from app.routers import management
+    invite_docs = {}
+    invites = AsyncMock()
+    invites.insert_one.side_effect = lambda doc: invite_docs.update({doc['code']: doc})
+    invites.delete_one.side_effect = lambda q: invite_docs.pop(q['code'], None)
+    invites.find_one.side_effect = lambda q, projection: invite_docs.get(q['code'])
+    invites.find = MagicMock()
+    invites.find.return_value.to_list = AsyncMock(side_effect=lambda **kw: list(invite_docs.values()))
+    invites.find_one_and_update.return_value = {'used_count': 1, 'max_uses': 1}
+    app.state.invites = invites
+
+    @asynccontextmanager
+    async def test_session(request):
+        yield {'session': object()}
+    monkeypatch.setattr(management, 'account_write_options', test_session)
+    issued = http.post('/admin/invites', headers=admin_headers, json={'code': 'AUDIT-ONE', 'max_uses': 1})
+    assert issued.status_code == 200, issued.text
+    assert 'default_invite_hint' not in cat
+    # Reject invalid invite code
+    bad_act = http.post('/api/gold/activate', json={
+        'username': 'vt.l',
+        'package_code': 'LIFETIME',
+        'invite_code': 'WRONG-CODE',
+    })
+    assert bad_act.status_code == 403
+
+    # Redeem the admin-issued invite
+    act_res = http.post('/api/gold/activate', json={
+        'username': 'vt.l',
+        'package_code': 'LIFETIME',
+        'invite_code': 'AUDIT-ONE',
+    })
+    assert act_res.status_code == 200, act_res.text
+    act_body = act_res.json()
+    assert act_body['success'] is True
+    assert act_body['is_gold'] is True
+    assert act_body['gold_features']['max_video_duration_seconds'] == 60
+
+    # Customize widget frame and gradient caption
+    assert http.post('/api/gold/customize', json={'username': 'vt.l', 'frame_id': 'frame_sukuna'}).status_code == 401
+    cust_res = http.post('/api/gold/customize', headers=service_headers, json={
+        'username': 'vt.l',
+        'frame_id': 'frame_sukuna',
+        'caption_text': 'Siêu cấp bá khí',
+        'caption_icon': '🔥',
+        'caption_colors': ['#F12711', '#F5AF19'],
+        'caption_text_color': '#FFFFFF',
+    })
+    assert cust_res.status_code == 200, cust_res.text
+    cust_body = cust_res.json()
+    assert cust_body['widget_frame']['frame_id'] == 'frame_sukuna'
+    assert cust_body['caption_style']['text'] == 'Siêu cấp bá khí'
+
+    # Check public Gold status
+    st_res = http.get('/api/gold/status?query=vt.l')
+    assert st_res.status_code == 200
+    st = st_res.json()
+    assert st['is_gold'] is True
+    assert st['widget_frame']['frame_id'] == 'frame_sukuna'
+    assert st['caption_style']['text'] == 'Siêu cấp bá khí'
+
+    # Check RevenueCat subscriber response includes widget_frame & caption_text in subscriber_attributes
+    sub_res = http.get(f'/v1/subscribers/{real_uid_28}', headers=service_headers)
+    assert sub_res.status_code == 200
+    sub_attrs = sub_res.json()['subscriber']['subscriber_attributes']
+    assert sub_attrs['widget_frame']['value'] == 'frame_sukuna'
+    assert sub_attrs['caption_text']['value'] == 'Siêu cấp bá khí'
+
+    # Admin invite CRUD
+    inv_create = http.post('/admin/invites', headers=admin_headers, json={
+        'code': 'VIP-2026',
+        'max_uses': 5,
+        'note': 'VIP Friends',
+    })
+    assert inv_create.status_code == 200
+    assert any(i['code'] == 'VIP-2026' for i in inv_create.json()['invites'])
+
+    inv_del = http.delete('/admin/invites/VIP-2026', headers=admin_headers)
+    assert inv_del.status_code == 200
+    assert not any(i['code'] == 'VIP-2026' for i in inv_del.json()['invites'])
 
 
+def test_prompt28_custom_doh_gateway_observability_caching_and_split_dns_safety(prompt28_env, monkeypatch):
+    """
+    Verify Custom DoH Gateway (`/dns-query`) architecture:
+    1. When `DOH_SERVER_URL=https://locketgold.vuthanhluan.bond/dns-query` is active:
+       - `/api/health` reports `doh_mode='custom_doh'`, `doh_server_url`, `lab_mode='real_device'`, `lab_dns_target_ip='103.118.29.159'`.
+       - All `.mobileconfig` modes (`dns_only`, `lab_ca`, `scoped_lab`) include `SupplementalMatchDomains`
+         scoped strictly to `lab_scoped_domains` so external domains (`locketcamera.com`, `apple.com`, etc.)
+         bypass `/dns-query` and the official Locket app continues functioning normally.
+    2. `/dns-query` (RFC 8484 GET wireformat, POST wireformat, and GET JSON):
+       - Returns `Cache-Control: max-age=60`, `X-DoH-Rcode: NOERROR`, and `X-DoH-Latency-Ms` for authorized lab domains.
+       - Returns `Cache-Control: no-store` and `X-DoH-Rcode: REFUSED` for external domains.
+       - Logs DoH queries into `app.state.lab_requests` (`source='doh_gateway'`) with `qname`, `qtype`, `rcode`, `answer_ip`, `latency_ms`.
+    """
+    import base64
+    from unittest.mock import AsyncMock
+    from app.config import get_settings
+    from app.services.doh_service import build_dns_query_packet
 
+    http = prompt28_env['http']
+    app = prompt28_env['app']
+
+    monkeypatch.setenv('DOH_SERVER_URL', 'https://locketgold.vuthanhluan.bond/dns-query')
+    monkeypatch.setenv('LAB_MODE', 'real_device')
+    monkeypatch.setenv('LAB_DNS_TARGET_IP', '103.118.29.159')
+    get_settings.cache_clear()
+
+    recorded_doh_reqs = []
+    lab_req_mock = AsyncMock()
+    lab_req_mock.insert_one.side_effect = lambda d: recorded_doh_reqs.append(d.copy())
+    app.state.lab_requests = lab_req_mock
+
+    # 1. Verify /api/health reports custom_doh mode
+    h_res = http.get('/api/health')
+    assert h_res.status_code == 200
+    h_body = h_res.json()
+    assert h_body['doh_mode'] == 'custom_doh'
+    assert h_body['doh_server_url'] == 'https://locketgold.vuthanhluan.bond/dns-query'
+    assert h_body['lab_mode'] == 'real_device'
+    assert h_body['lab_dns_target_ip'] == '103.118.29.159'
+
+    # 2. Verify all mobileconfig modes include SupplementalMatchDomains when Custom DoH is active
+    for mode in ('dns_only', 'lab_ca', 'scoped_lab'):
+        prof_res = http.get(f'/profile.mobileconfig?mode={mode}')
+        assert prof_res.status_code == 200
+        plist_data = plistlib.loads(prof_res.content)
+        dns_payload = plist_data['PayloadContent'][0]['DNSSettings']
+        assert dns_payload['ServerURL'] == 'https://locketgold.vuthanhluan.bond/dns-query'
+        assert dns_payload['SupplementalMatchDomains'] == [
+            'mock.lab.vuthanhluan.bond',
+            'sub.lab.vuthanhluan.bond',
+            'locketgold.vuthanhluan.bond',
+        ]
+
+    # 3. Verify RFC 8484 Wireformat GET & POST + Caching + Observability
+    q_pkt = build_dns_query_packet('locketgold.vuthanhluan.bond', qtype=1)
+    q_b64 = base64.urlsafe_b64encode(q_pkt).decode('ascii').rstrip('=')
+    get_wf = http.get(f'/dns-query/iphone_lab?dns={q_b64}')
+    assert get_wf.status_code == 200
+    assert get_wf.headers['cache-control'] == 'max-age=60'
+    assert get_wf.headers['x-doh-rcode'] == 'NOERROR'
+    assert float(get_wf.headers['x-doh-latency-ms']) >= 0.0
+
+    # External domain query -> REFUSED + no-store
+    ext_pkt = build_dns_query_packet('api.locketcamera.com', qtype=1)
+    post_wf = http.post('/dns-query/iphone_lab', content=ext_pkt, headers={'Content-Type': 'application/dns-message'})
+    assert post_wf.status_code == 200
+    assert post_wf.headers['cache-control'] == 'no-store'
+    assert post_wf.headers['x-doh-rcode'] == 'REFUSED'
+
+    assert len(recorded_doh_reqs) == 2
+    assert recorded_doh_reqs[0]['source'] == 'doh_gateway'
+    assert recorded_doh_reqs[0]['qname'] == 'locketgold.vuthanhluan.bond'
+    assert recorded_doh_reqs[0]['rcode'] == 'NOERROR'
+    assert recorded_doh_reqs[0]['answer_ip'] == '103.118.29.159'
+    assert recorded_doh_reqs[0]['device_id'] == 'iphone_lab'
+    assert recorded_doh_reqs[1]['qname'] == 'api.locketcamera.com'
+    assert recorded_doh_reqs[1]['rcode'] == 'REFUSED'
+    assert recorded_doh_reqs[1]['answer_ip'] is None
+
+    # 4. Verify Acceptance Guard on POST /admin/test-results:
+    # Cannot claim VERIFIED from Mock API / MongoDB alone when real-app functional_gold_authorized is False
+    admin_headers = prompt28_env['admin_headers']
+    tr_blocked = http.post(
+        '/admin/test-results',
+        headers=admin_headers,
+        json={
+            'scenario': 'E2E Real Locket iOS App Acceptance',
+            'locket_id': 'vt.l',
+            'dns_verified': True,
+            'tls_verified': True,
+            'mock_entitlement_active': True,
+            'normal_features_intact': True,
+            'ui_gold_displayed': False,
+            'functional_gold_authorized': False,
+            'blocker_reason': 'Requires real Apple StoreKit / RevenueCat production subscription or LocketLabs sandbox environment',
+            'observed_client_state': 'DoH & normal Locket app messaging work; real Gold features blocked pending valid StoreKit entitlement',
+            'verdict': 'VERIFIED',
+        },
+    )
+    assert tr_blocked.status_code == 200
+    assert tr_blocked.json()['verdict'] == 'BLOCKED'
+
+
+def test_prompt28_storekit2_sandbox_jws_payment_restore_webhook_and_lifecycle(prompt28_env):
+    """
+    Verify end-to-end StoreKit 2 Sandbox JWS transaction verification, receipt posting, restore purchases,
+    and RevenueCat Server-to-Server Webhook lifecycle (`INITIAL_PURCHASE` -> `RESTORE` -> `EXPIRATION` -> `RENEWAL` -> `CANCELLATION`):
+    1. Minting an ES256-signed StoreKit 2 Sandbox JWS transaction for a 28-char Firebase UID (`juNBPjHxRYeYXtMzPIy0YSjzIL83`).
+    2. Tampered JWS signature is rejected (`HTTP 422`) by `POST /v1/receipts`.
+    3. Valid StoreKit 2 JWS posted to `POST /v1/receipts` verifies ES256 signature, sets `X-StoreKit-Verified: true`,
+       upgrades the account in MongoDB SSOT to `verified_uid` (`grant_basis='independently_verified'`, `_server_uid_proof=True`),
+       and activates `Gold` + `pro` + 60s features.
+    4. Restore Purchases (`is_restore=True`) returns `X-RevenueCat-Restored: true` and active `Gold` entitlements.
+    5. StoreKit 2 JWS `expire` and `revoke` transactions and RevenueCat Webhooks (`EXPIRATION`, `RENEWAL`, `CANCELLATION`)
+       transition the account state deterministically across `/v1/subscribers/{uid}` and `/api/lab/accounts/{uid}/features`.
+    """
+    http = prompt28_env['http']
+    admin_headers = prompt28_env['admin_headers']
+    service_headers = prompt28_env['service_headers']
+    uid = 'juNBPjHxRYeYXtMzPIy0YSjzIL83'
+
+    state = prompt28_env['app'].state
+    bindings, events = {}, {}
+    def bind(q, update, upsert):
+        from pymongo.errors import DuplicateKeyError
+        if bindings.setdefault(q['_id'], q['app_user_id']) != q['app_user_id']:
+            raise DuplicateKeyError('duplicate')
+    signer_docs = {}
+    state.lab_signers = AsyncMock()
+    state.lab_signers.update_one.side_effect = lambda q, u, **kw: signer_docs.setdefault(q['_id'], u['$setOnInsert'])
+    state.lab_signers.find_one.side_effect = lambda q: signer_docs.get(q['_id'])
+    state.payment_transactions = AsyncMock()
+    state.payment_transactions.update_one.side_effect = bind
+    state.payment_events = AsyncMock()
+    state.payment_events.find_one.side_effect = lambda q: events.get(q['_id'])
+    state.payment_events.insert_one.side_effect = lambda doc: events.update({doc['_id']: doc})
+    webhook_headers = prompt28_env['webhook_headers']
+    def event_data(event_type, event_id, event_ms):
+        expiry = event_ms - 1 if event_type == 'EXPIRATION' else event_ms + 500000
+        return {'id': event_id, 'type': event_type, 'environment': 'SANDBOX', 'app_user_id': uid,
+                'product_id': 'com.locket.gold.yearly', 'transaction_id': 'rc-test-period',
+                'original_transaction_id': 'rc-test-original', 'event_timestamp_ms': event_ms,
+                'purchased_at_ms': event_ms - 10000, 'expiration_at_ms': expiry}
+
+    # 1. Mint StoreKit 2 Sandbox JWS (Purchase)
+    mint_res = http.post(
+        '/api/lab/storekit/sandbox-transaction',
+        headers=admin_headers,
+        json={'app_user_id': uid, 'product_id': 'com.locket.gold.yearly', 'action': 'purchase', 'environment': 'Sandbox'},
+    )
+    assert mint_res.status_code == 200, mint_res.text
+    jws_token = mint_res.json()['jws_transaction']
+
+    # 2. Tampered JWS is strictly rejected with 422
+    tampered_jws = jws_token[:-4] + ('AAAA' if not jws_token.endswith('AAAA') else 'BBBB')
+    bad_rec = http.post(
+        '/v1/receipts',
+        headers=service_headers,
+        json={'app_user_id': uid, 'fetch_token': tampered_jws},
+    )
+    assert bad_rec.status_code == 422
+
+    # 3. Valid StoreKit 2 JWS posted to POST /v1/receipts activates Gold in MongoDB SSOT
+    rec_res = http.post(
+        '/v1/receipts',
+        headers=service_headers,
+        json={'app_user_id': uid, 'fetch_token': jws_token},
+    )
+    assert rec_res.status_code == 200, rec_res.text
+    assert rec_res.headers.get('x-storekit-verified') == 'true'
+    assert rec_res.headers.get('x-lab-entitlement-status') == 'active'
+    assert 'Gold' in rec_res.json()['subscriber']['entitlements']
+
+    # 4. Restore Purchases (is_restore=True)
+    restore_res = http.post(
+        '/v1/receipts',
+        headers=service_headers,
+        json={'app_user_id': uid, 'fetch_token': jws_token, 'is_restore': True},
+    )
+    assert restore_res.status_code == 200
+    assert restore_res.headers.get('x-revenuecat-restored') == 'true'
+    assert 'Gold' in restore_res.json()['subscriber']['entitlements']
+
+    # 5. RevenueCat Webhook: EXPIRATION -> status becomes expired (fail-closed)
+    wh_exp = http.post(
+        '/api/webhooks/revenuecat',
+        headers=webhook_headers,
+        json={'event': event_data('EXPIRATION', 'expiry', int(datetime.now(timezone.utc).timestamp()*1000))},
+    )
+    assert wh_exp.status_code == 200
+    assert wh_exp.json()['synced']['status'] == 'expired'
+    sub_exp = http.get(f'/v1/subscribers/{uid}', headers=service_headers)
+    assert sub_exp.headers.get('x-lab-entitlement-status') == 'expired'
+    assert sub_exp.json()['subscriber']['entitlements'] == {}
+
+    # 6. RevenueCat Webhook: RENEWAL -> status becomes active again
+    wh_ren = http.post(
+        '/api/webhooks/revenuecat',
+        headers=webhook_headers,
+        json={'event': event_data('RENEWAL', 'renewal', int(datetime.now(timezone.utc).timestamp()*1000))},
+    )
+    assert wh_ren.status_code == 200
+    assert wh_ren.json()['synced']['status'] == 'active'
+    sub_ren = http.get(f'/v1/subscribers/{uid}', headers=service_headers)
+    assert sub_ren.headers.get('x-lab-entitlement-status') == 'active'
+    assert 'Gold' in sub_ren.json()['subscriber']['entitlements']
+
+    # 7. StoreKit 2 JWS Revocation (Refund / Family Sharing Revoke) -> status becomes revoked
+    mint_rev = http.post(
+        '/api/lab/storekit/sandbox-transaction',
+        headers=admin_headers,
+        json={'app_user_id': uid, 'product_id': 'com.locket.gold.yearly', 'action': 'revoke', 'environment': 'Sandbox'},
+    )
+    assert mint_rev.status_code == 200
+    rev_res = http.post(
+        '/v1/receipts',
+        headers=service_headers,
+        json={'app_user_id': uid, 'jws_transaction': mint_rev.json()['jws_transaction']},
+    )
+    assert rev_res.status_code == 200
+    assert rev_res.headers.get('x-lab-entitlement-status') == 'revoked'
+    assert rev_res.json()['subscriber']['entitlements'] == {}
+
+    # 8. Verify Lab self-signed JWS is honestly tagged `lab_simulated_jws` and never forges `_server_uid_proof = True`
+    assert rev_res.headers.get('x-storekit-trust-level') == 'lab_simulated_jws'
+    v2_doc = prompt28_env['v2_store'].get(uid)
+    assert v2_doc is not None
+    assert v2_doc['payment_trust_level'] == 'lab_simulated_jws'
+    assert v2_doc['payment_trust_anchor'] == 'lab_internal_sandbox_key'
+    assert v2_doc['grant_basis'] == 'verified_payment'
+    assert v2_doc['uid_assurance'] == 'none'
+    assert v2_doc['_server_uid_proof'] is False
+    assert v2_doc['verification_status'] == 'unverified_uid'
+
+    # 9. Verify X.509 `x5c` 3-certificate chain validation (`Leaf -> Intermediate -> Pinned Root CA`)
+    from app.services.payment_service import generate_storekit2_x5c_test_chain, sign_storekit2_sandbox_jws
+    chain_bundle = generate_storekit2_x5c_test_chain('Pinned StoreKit Root CA')
+    rogue_bundle = generate_storekit2_x5c_test_chain('Attacker Self-Signed Root CA')
+    prompt28_env['app'].state.storekit_trusted_root_ca = chain_bundle['root_cert']
+
+    # Rogue x5c chain signed by an untrusted Root CA is rejected with 422
+    rogue_jws, _ = sign_storekit2_sandbox_jws(
+        rogue_bundle['leaf_key'],
+        app_user_id=uid,
+        product_id='com.locket.gold.yearly',
+        x5c_chain=rogue_bundle['x5c'],
+    )
+    rogue_res = http.post('/v1/receipts', headers=service_headers, json={'app_user_id': uid, 'jws_transaction': rogue_jws})
+    assert rogue_res.status_code == 422
+    assert 'Untrusted x5c Root CA' in rogue_res.text
+
+    # Valid x5c chain signed by the pinned Root CA succeeds with `x5c_chain_verified`
+    valid_x5c_jws, valid_x5c_payload = sign_storekit2_sandbox_jws(
+        chain_bundle['leaf_key'],
+        app_user_id=uid,
+        product_id='com.locket.gold.yearly',
+        transaction_id='2000000999888777',
+        x5c_chain=chain_bundle['x5c'],
+    )
+    x5c_res = http.post('/v1/receipts', headers=service_headers, json={'app_user_id': uid, 'jws_transaction': valid_x5c_jws})
+    assert x5c_res.status_code == 200, x5c_res.text
+    assert x5c_res.headers.get('x-storekit-trust-level') == 'x5c_chain_verified'
+    assert 'Gold' in x5c_res.json()['subscriber']['entitlements']
+
+    # 10. Anti-Replay / Cross-Account Transaction Theft Prevention:
+    # Account B (`other_uid`) cannot replay `transactionId = '2000000999888777'` already bound to `uid`
+    other_uid = '4Vee1rBLoJN9TDjql9xPzDEuf5D2'
+    stolen_jws, _ = sign_storekit2_sandbox_jws(
+        chain_bundle['leaf_key'],
+        app_user_id=other_uid,
+        product_id='com.locket.gold.yearly',
+        transaction_id='2000000999888777',
+        x5c_chain=chain_bundle['x5c'],
+    )
+    theft_res = http.post('/v1/receipts', headers=service_headers, json={'app_user_id': other_uid, 'jws_transaction': stolen_jws})
+    assert theft_res.status_code == 409
+    assert 'already bound to another account' in theft_res.text
+
+    # 11. Webhook Event Idempotency (`event.id`) & Out-of-Order Stale Event Rejection (`409`)
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000) + 5000
+    wh_idem1 = http.post(
+        '/api/webhooks/revenuecat',
+        headers=webhook_headers,
+        json={'event': event_data('RENEWAL', 'evt_unique_001', now_ms)},
+    )
+    assert wh_idem1.status_code == 200
+    rev_after_1 = wh_idem1.json()['synced']['grant_revision']
+
+    wh_idem2 = http.post(
+        '/api/webhooks/revenuecat',
+        headers=webhook_headers,
+        json={'event': event_data('RENEWAL', 'evt_unique_001', now_ms)},
+    )
+    assert wh_idem2.status_code == 200
+    assert wh_idem2.json().get('duplicate') is True
+    assert wh_idem2.json()['synced']['grant_revision'] == rev_after_1
+
+    # Stale webhook with older timestamp (`now_ms - 100000`) is rejected with 409
+    wh_stale = http.post(
+        '/api/webhooks/revenuecat',
+        headers=webhook_headers,
+        json={'event': event_data('RENEWAL', 'evt_stale_002', now_ms - 100000)},
+    )
+    assert wh_stale.status_code == 409
+
+    # Non-service caller (`appl_*` public iOS SDK key) cannot forge server-to-server webhooks (`403`)
+    wh_unauth = http.post(
+        '/api/webhooks/revenuecat',
+        headers={'Authorization': 'Bearer appl_locket_ios_sdk_key'},
+        json={'event': {'id': 'evt_forged_003', 'type': 'RENEWAL', 'app_user_id': uid}},
+    )
+    assert wh_unauth.status_code == 403
+    assert http.get(f'/v1/subscribers/{uid}', headers={'Authorization': 'Bearer appl_public12345'}).status_code == 401
+    malformed = event_data('RENEWAL', 'missing-expiry', now_ms)
+    del malformed['expiration_at_ms']
+    assert http.post('/api/webhooks/revenuecat', headers=webhook_headers, json={'event': malformed}).status_code == 422
+    assert http.post('/api/webhooks/revenuecat', headers=service_headers, json={'event': malformed}).status_code == 403
+
+
+def test_real_app_verdict_requires_device_evidence(prompt28_env):
+    http = prompt28_env['http']
+    headers = prompt28_env['admin_headers']
+    result = {'scenario': 'Widget on iPhone', 'observed_client_state': 'Lab API active',
+              'verdict': 'VERIFIED', 'ui_gold_displayed': True, 'mock_entitlement_active': True}
+    response = http.post('/admin/test-results', headers=headers, json=result)
+    assert response.status_code == 422

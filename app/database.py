@@ -172,7 +172,9 @@ async def lifespan(app: FastAPI):
     app.state.profile = None
     try:
         has_dns = bool(settings.nextdns_id or getattr(settings, 'doh_server_url', ''))
-        app.state.profile = build_profile(settings) if has_dns else None
+        has_custom_doh = bool((getattr(settings, 'doh_server_url', '') or '').strip())
+        default_scoped = settings.lab_scoped_domains if has_custom_doh else None
+        app.state.profile = build_profile(settings, scoped_domains=default_scoped) if has_dns else None
     except (ValueError, OSError, x509.ExtensionNotFound, InvalidSignature, UnsupportedAlgorithm) as exc:
         logger.error('PROFILE_CONFIG_INVALID: %s; profile download disabled', type(exc).__name__)
     client = AsyncMongoClient(
@@ -192,6 +194,10 @@ async def lifespan(app: FastAPI):
         if client.topology_description.topology_type_name == 'Single':
             hello = await client.admin.command('hello')
             app.state.transactions_supported = bool(hello.get('setName') or hello.get('msg') == 'isdbgrid')
+        app.state.payment_transactions = db.payment_transactions
+        app.state.payment_events = db.payment_events
+        app.state.lab_signers = db.lab_signers
+        app.state.invites = db.invites
         app.state.db = db
         app.state.accounts = db.accounts
         app.state.admins = db.admins
@@ -217,6 +223,7 @@ async def lifespan(app: FastAPI):
 
         # Mandatory unique & TTL indexes for canonical v2 collections (never silently ignore failures!)
         for col_name, idx_spec, idx_kwargs in [
+            ('invites', 'code', {'unique': True}),
             ('accounts_v2', 'locket_id', {'unique': True}),
             ('accounts_v2', 'username', {'sparse': True}),
             ('accounts_v2', 'firebase_uid', {'sparse': True}),
@@ -232,6 +239,8 @@ async def lifespan(app: FastAPI):
                 {'unique': True, 'partialFilterExpression': {'status': 'active', 'slot_index': {'$type': 'number'}}},
             ),
             ('entitlements', [('account_id', 1), ('entitlement_key', 1)], {'unique': True}),
+            ('entitlements', 'store_transaction_id', {'sparse': True}),
+            ('entitlements', 'original_transaction_id', {'sparse': True}),
             ('download_tickets', 'ticket_hash', {'unique': True}),
             ('download_tickets', 'expires_at', {'expireAfterSeconds': 0}),
             ('audit', [('timestamp', -1)], {}),
