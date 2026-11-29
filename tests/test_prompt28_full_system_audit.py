@@ -1165,6 +1165,46 @@ def test_prompt28_storekit2_sandbox_jws_payment_restore_webhook_and_lifecycle(pr
     assert x5c_res.headers.get('x-storekit-trust-level') == 'x5c_chain_verified'
     assert 'Gold' in x5c_res.json()['subscriber']['entitlements']
 
+    # 9b. Simulated FAILED purchase (`action='fail'`) mints no JWS and never touches SSOT entitlement state.
+    before_sub = http.get(f'/v1/subscribers/{uid}', headers=service_headers)
+    before_status = before_sub.headers.get('x-lab-entitlement-status')
+    before_entitlements = before_sub.json()['subscriber']['entitlements']
+    before_rev = prompt28_env['v2_store'][uid]['grant_revision']
+    fail_res = http.post(
+        '/api/lab/storekit/sandbox-transaction',
+        headers=admin_headers,
+        json={'app_user_id': uid, 'product_id': 'com.locket.gold.yearly', 'action': 'fail', 'environment': 'Sandbox'},
+    )
+    assert fail_res.status_code == 200, fail_res.text
+    fail_body = fail_res.json()
+    assert fail_body['jws_transaction'] is None and fail_body['success'] is False
+    assert fail_body['error']['code'] == 'PURCHASE_DECLINED'
+    after_sub = http.get(f'/v1/subscribers/{uid}', headers=service_headers)
+    assert after_sub.headers.get('x-lab-entitlement-status') == before_status
+    assert after_sub.json()['subscriber']['entitlements'] == before_entitlements
+    assert prompt28_env['v2_store'][uid]['grant_revision'] == before_rev
+
+    # 9c. Renewal (`action='renew'`) mints a NEW transactionId but reuses the account's existing
+    # originalTransactionId, matching Apple/StoreKit subscription-renewal semantics.
+    v2_before_renew = prompt28_env['v2_store'].get(uid)
+    assert v2_before_renew is not None
+    renew_res = http.post(
+        '/api/lab/storekit/sandbox-transaction',
+        headers=admin_headers,
+        json={'app_user_id': uid, 'product_id': 'com.locket.gold.yearly', 'action': 'renew', 'environment': 'Sandbox'},
+    )
+    assert renew_res.status_code == 200, renew_res.text
+    renew_payload = renew_res.json()['decoded_payload']
+    assert renew_payload['originalTransactionId'] == v2_before_renew['original_transaction_id']
+    assert renew_payload['transactionId'] != v2_before_renew['original_transaction_id']
+    renew_rec = http.post(
+        '/v1/receipts',
+        headers=service_headers,
+        json={'app_user_id': uid, 'jws_transaction': renew_res.json()['jws_transaction']},
+    )
+    assert renew_rec.status_code == 200, renew_rec.text
+    assert renew_rec.headers.get('x-lab-entitlement-status') == 'active'
+
     # 10. Anti-Replay / Cross-Account Transaction Theft Prevention:
     # Account B (`other_uid`) cannot replay `transactionId = '2000000999888777'` already bound to `uid`
     other_uid = '4Vee1rBLoJN9TDjql9xPzDEuf5D2'
@@ -1218,6 +1258,19 @@ def test_prompt28_storekit2_sandbox_jws_payment_restore_webhook_and_lifecycle(pr
     del malformed['expiration_at_ms']
     assert http.post('/api/webhooks/revenuecat', headers=webhook_headers, json={'event': malformed}).status_code == 422
     assert http.post('/api/webhooks/revenuecat', headers=service_headers, json={'event': malformed}).status_code == 403
+
+    # 12. RevenueCat Webhook `REFUND` immediately revokes the entitlement (distinct from `CANCELLATION`,
+    # which alone never changes entitlement state — see step above).
+    wh_refund = http.post(
+        '/api/webhooks/revenuecat',
+        headers=webhook_headers,
+        json={'event': event_data('REFUND', 'evt_refund_004', now_ms + 10000)},
+    )
+    assert wh_refund.status_code == 200, wh_refund.text
+    assert wh_refund.json()['synced']['status'] == 'revoked'
+    sub_refund = http.get(f'/v1/subscribers/{uid}', headers=service_headers)
+    assert sub_refund.headers.get('x-lab-entitlement-status') == 'revoked'
+    assert sub_refund.json()['subscriber']['entitlements'] == {}
 
 
 def test_real_app_verdict_requires_device_evidence(prompt28_env):

@@ -3148,34 +3148,17 @@
           return b;
         }
         async function viewAccountDetails(row) {
+          // Account Details is intentionally minimal: only the identity used to grant
+          // permissions (Firebase UID) plus Status/Expires. UID Resolution/Source/
+          // Assurance, Grant Basis, Devices and Activated-at are internal audit fields —
+          // still computed and stored server-side (see statusBucket()/entitlement_service.py),
+          // just not surfaced here anymore.
           const panel = detailPanel('ACCOUNT DETAILS · ' + row.locket_id);
-          const sourceLabel = row.uid_source === 'public_share_link' ? 'Public Locket Share Link'
-            : row.uid_source === 'verified_provider' ? 'Verified Provider'
-            : row.uid_source === 'verified_cache' ? 'Verified Cache'
-            : row.uid_source === 'payment_subject' ? 'Verified Payment Transaction'
-            : row.verification_source || 'None';
-          const isVerifiedUid = row.verification_status === 'verified_uid' && Boolean(row.firebase_uid);
-          const isPublicDerivedUid = Boolean(row.firebase_uid) && (row.uid_assurance === 'public_derived' || row.verification_source === 'locket_public_share_link');
-          const assuranceLabel = isVerifiedUid ? 'Independently Verified'
-            : isPublicDerivedUid ? 'Public Derived'
-            : row.firebase_uid ? 'Unverified Manual' : 'None';
-          const grantBasisLabel = row.grant_basis === 'independently_verified' ? 'Independently Verified'
-            : row.grant_basis === 'verified_payment' ? 'Verified Payment Transaction'
-            : row.grant_basis === 'admin_authorized_public_uid' ? 'Admin Authorized Internal (Lab)'
-            : 'Not issued';
           for (const [k, v] of [
             ['Account', row.username ? '@' + row.username + ' (' + row.locket_id + ')' : row.locket_id],
             ['Firebase UID', row.firebase_uid || 'Not found'],
-            ['UID Resolution', row.firebase_uid ? 'Found' : (row.uid_resolution_status || 'Not Found')],
-            ['UID Source', sourceLabel],
-            ['UID Assurance', assuranceLabel],
             ['Status', STATUS_LABELS[statusBucket(row)]],
-            ['Grant Basis', grantBasisLabel],
             ['Expires at (ICT)', formatExpiry(row.expires_date)],
-            ['Activated at', row.activated_at ? formatExpiry(row.activated_at) : '—'],
-            ['Devices', row.active_devices + ' / ' + row.max_devices + ' active'],
-            ['Invite token', row.invite_token || '—'],
-            ['Notes', row.notes || '—'],
           ]) {
             const p = document.createElement('p'); p.className = 'note';
             const strong = document.createElement('strong'); strong.textContent = k + ': ';

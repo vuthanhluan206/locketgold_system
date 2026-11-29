@@ -238,7 +238,11 @@ async def subscriber_receipts(request: Request, accounts: Accounts):
 async def create_storekit2_sandbox_transaction(request: Request, accounts: Accounts):
     """
     Generate an ES256-signed StoreKit 2 Sandbox/Xcode JWS transaction for authorized payment & subscription lifecycle testing:
-    Supports `action`: `'purchase'`, `'renew'`, `'expire'`, `'revoke'`.
+    Supports `action`: `'purchase'` (new subscription), `'renew'` (new `transactionId`, same `originalTransactionId`
+    as the account's prior purchase — matching Apple's renewal semantics), `'expire'` / `'revoke'` (acts on the
+    account's existing `transactionId`/`originalTransactionId` rather than minting an unrelated one; `'revoke'`
+    models an immediate refund/chargeback the same way Apple's `revocationDate` does), and `'fail'` (simulates a
+    declined/cancelled purchase attempt: mints no JWS and must never change SSOT entitlement state).
     """
     from ..services.payment_service import (
         get_or_create_sandbox_storekit_key,
@@ -265,23 +269,53 @@ async def create_storekit2_sandbox_transaction(request: Request, accounts: Accou
     environment = body.get('environment', 'Sandbox')
     duration_days = body.get('duration_days', 365)
     if (not FIREBASE_UID_RE.fullmatch(app_user_id) or product_id not in SUPPORTED_GOLD_PRODUCTS
-            or action not in ('purchase', 'renew', 'expire', 'revoke') or environment not in ('Sandbox', 'Xcode')
+            or action not in ('purchase', 'renew', 'expire', 'revoke', 'fail') or environment not in ('Sandbox', 'Xcode')
             or type(duration_days) is not int or not 1 <= duration_days <= 3650):
         raise HTTPException(422, 'Invalid Lab transaction parameters')
 
+    if action == 'fail':
+        # A declined/cancelled purchase never produces a signed Apple/StoreKit transaction, so there is
+        # nothing to mint and nothing to synchronize — the caller only gets a structured non-JWS response
+        # to assert that SSOT entitlement state is unchanged after a failed purchase attempt.
+        return {
+            'jws_transaction': None,
+            'decoded_payload': None,
+            'action': 'fail',
+            'environment': environment,
+            'success': False,
+            'error': {'code': 'PURCHASE_DECLINED', 'message': 'Simulated StoreKit purchase failure — no transaction was signed or synchronized.'},
+        }
+
+    existing = await request.app.state.accounts_v2.find_one(
+        {'firebase_uid': app_user_id}, {'store_transaction_id': 1, 'original_transaction_id': 1},
+    )
+    existing_tx = (existing or {}).get('store_transaction_id') or None
+    existing_orig_tx = (existing or {}).get('original_transaction_id') or None
+
     now = datetime.now(timezone.utc)
     if action == 'expire':
+        # Natural lapse of the existing subscription: same transaction, now in the past.
         purchase_dt = now - timedelta(days=duration_days + 5)
         expires_dt = now - timedelta(seconds=60)
         revoked_dt = None
+        tx_id, orig_tx_id = existing_tx, existing_orig_tx
     elif action == 'revoke':
+        # Refund/chargeback of the existing subscription: same transaction, revoked now.
         purchase_dt = now - timedelta(days=1)
         expires_dt = now + timedelta(days=duration_days)
         revoked_dt = now
+        tx_id, orig_tx_id = existing_tx, existing_orig_tx
+    elif action == 'renew':
+        # A renewal is a NEW transactionId sharing the SAME originalTransactionId as the prior purchase.
+        purchase_dt = now
+        expires_dt = now + timedelta(days=duration_days)
+        revoked_dt = None
+        tx_id, orig_tx_id = None, existing_orig_tx
     else:
         purchase_dt = now
         expires_dt = now + timedelta(days=duration_days)
         revoked_dt = None
+        tx_id, orig_tx_id = None, None
 
     sk_key = get_or_create_sandbox_storekit_key(request.app.state)
     der = lab_public_key_der(sk_key.public_key())
@@ -291,6 +325,8 @@ async def create_storekit2_sandbox_transaction(request: Request, accounts: Accou
         sk_key,
         app_user_id=app_user_id,
         product_id=product_id,
+        transaction_id=tx_id,
+        original_transaction_id=orig_tx_id,
         purchase_date=purchase_dt,
         expires_date=expires_dt,
         revocation_date=revoked_dt,
@@ -308,7 +344,9 @@ async def create_storekit2_sandbox_transaction(request: Request, accounts: Accou
 async def revenuecat_server_webhook(request: Request, accounts: Accounts):
     """
     Authenticated RevenueCat Server-to-Server Webhook receiver for synchronizing subscription lifecycle events:
-    `INITIAL_PURCHASE`, `RENEWAL`, `UNCANCELLATION`, `EXPIRATION`, `CANCELLATION`, `BILLING_ISSUE`.
+    `INITIAL_PURCHASE`, `RENEWAL`, `UNCANCELLATION`, `EXPIRATION`, `CANCELLATION`, `BILLING_ISSUE`, `REFUND`.
+    `REFUND` immediately revokes the entitlement (`revoked_dt=now`), matching Apple/RevenueCat's refund semantics;
+    `CANCELLATION`/`BILLING_ISSUE` alone never change entitlement state (auto-renew turning off is not a refund).
     """
     from ..services.payment_service import (
         apply_verified_payment_state_to_ssot,
@@ -334,7 +372,7 @@ async def revenuecat_server_webhook(request: Request, accounts: Accounts):
         raise HTTPException(422, 'Missing RevenueCat event object')
 
     event_type = str(event.get('type') or '').strip().upper()
-    valid_types = {'INITIAL_PURCHASE', 'RENEWAL', 'UNCANCELLATION', 'EXPIRATION', 'CANCELLATION', 'BILLING_ISSUE'}
+    valid_types = {'INITIAL_PURCHASE', 'RENEWAL', 'UNCANCELLATION', 'EXPIRATION', 'CANCELLATION', 'BILLING_ISSUE', 'REFUND'}
     if event_type not in valid_types:
         raise HTTPException(422, f"Unsupported RevenueCat webhook event type '{event_type}'")
 
@@ -387,7 +425,7 @@ async def revenuecat_server_webhook(request: Request, accounts: Accounts):
         original_transaction_id=orig_tx_id,
         purchase_dt=purchase_dt,
         expires_dt=expires_dt,
-        revoked_dt=None,
+        revoked_dt=now if event_type == 'REFUND' else None,
         environment=environment,
         event_source=f'REVENUECAT_WEBHOOK_{event_type}',
         trust_anchor='revenuecat_webhook_token',
