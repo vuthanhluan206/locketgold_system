@@ -63,11 +63,30 @@ def _b64url_decode(segment: str) -> bytes:
     return base64.urlsafe_b64decode(clean + pad)
 
 
+def entitlement_signing_key_id(public_key: ed25519.Ed25519PublicKey) -> str:
+    """Return a stable 16-char SHA-256 key ID for an Ed25519 public key."""
+    raw_pub = public_key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return hashlib.sha256(raw_pub).hexdigest()[:16]
+
+
 def get_or_create_entitlement_signing_key(app_state: Any) -> ed25519.Ed25519PrivateKey:
-    """Return a per-process Ed25519 private key for signing Trusted Entitlements CustomerInfo responses."""
+    """
+    Return the Ed25519 private key for signing Trusted Entitlements CustomerInfo responses.
+    If `TRUSTED_ENTITLEMENTS_PRIVATE_KEY_PEM` is set in environment, loads it so the pinned
+    public key remains stable across container restarts; otherwise generates an ephemeral key.
+    """
+    import os
+
     key = getattr(app_state, '_trusted_entitlement_ed25519_key', None)
     if key is None:
-        key = ed25519.Ed25519PrivateKey.generate()
+        pem_env = (os.environ.get('TRUSTED_ENTITLEMENTS_PRIVATE_KEY_PEM') or '').strip()
+        if pem_env:
+            loaded = serialization.load_pem_private_key(pem_env.replace('\\n', '\n').encode('utf-8'), password=None)
+            if not isinstance(loaded, ed25519.Ed25519PrivateKey):
+                raise ValueError('TRUSTED_ENTITLEMENTS_PRIVATE_KEY_PEM must be an Ed25519 private key')
+            key = loaded
+        else:
+            key = ed25519.Ed25519PrivateKey.generate()
         setattr(app_state, '_trusted_entitlement_ed25519_key', key)
     return key
 
@@ -87,9 +106,18 @@ def verify_entitlement_response_signature(
     payload_bytes: bytes,
     timestamp_ms: int,
     signature_b64: str,
+    *,
+    max_age_seconds: int = 300,
+    now_ms: int | None = None,
 ) -> bool:
-    """Verify an Ed25519 Trusted Entitlements signature; returns False on tampering or invalid signature."""
+    """
+    Verify an Ed25519 Trusted Entitlements signature and enforce timestamp freshness
+    (default +/- 300s) to block stale response replay attacks.
+    """
     try:
+        cur_ms = now_ms if now_ms is not None else int(datetime.now(timezone.utc).timestamp() * 1000)
+        if abs(cur_ms - int(timestamp_ms)) > max_age_seconds * 1000:
+            return False
         raw_sig = _b64url_decode(signature_b64)
         message = f'{timestamp_ms}:'.encode('ascii') + payload_bytes
         public_key.verify(raw_sig, message)

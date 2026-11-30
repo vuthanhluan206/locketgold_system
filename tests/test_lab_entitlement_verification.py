@@ -94,11 +94,28 @@ def test_lab_entitlement_verification_suite(monkeypatch):
     assert verify_entitlement_response_signature(ed_pub, r_ok.content, ts_ms, r_ok.headers['x-revenuecat-signature']) is True
     assert 'Gold' in r_ok.json()['subscriber']['entitlements']
 
-    # 2. Tampered CustomerInfo JSON (MITM simulation) -> Ed25519 verification fails
+    # 2. Tampered CustomerInfo JSON (MITM simulation) & stale replay -> Ed25519 verification fails
     tampered = json.loads(r_ok.content)
     tampered['subscriber']['entitlements']['Gold']['expires_date'] = '2099-12-31T23:59:59Z'
     tampered_bytes = json.dumps(tampered, separators=(',', ':')).encode('utf-8')
     assert verify_entitlement_response_signature(ed_pub, tampered_bytes, ts_ms, r_ok.headers['x-revenuecat-signature']) is False
+    assert verify_entitlement_response_signature(
+        ed_pub, r_ok.content, ts_ms, r_ok.headers['x-revenuecat-signature'], now_ms=ts_ms + 301_000
+    ) is False
+
+    from scripts.lab_test_client import load_pinned_ed25519_public_key, verify_pinned_entitlement_response
+    pinned_pub, pinned_kid = load_pinned_ed25519_public_key(pk_res['public_key_b64url'])
+    assert pinned_kid == pk_res['key_id'] == r_ok.headers['x-revenuecat-key-id']
+    ok_cli, reason_cli, _ = verify_pinned_entitlement_response(
+        account_id=uid, status_code=r_ok.status_code, headers=dict(r_ok.headers),
+        raw_body=r_ok.content, pinned_key=pinned_pub, pinned_key_id=pinned_kid,
+    )
+    assert ok_cli is True and reason_cli == 'ok'
+    bad_cli, reason_bad, _ = verify_pinned_entitlement_response(
+        account_id=uid_other, status_code=r_ok.status_code, headers=dict(r_ok.headers),
+        raw_body=r_ok.content, pinned_key=pinned_pub, pinned_key_id=pinned_kid,
+    )
+    assert bad_cli is False and reason_bad == 'account_id_mismatch'
 
     # 3. Backend rejects unverified/missing account on feature & customize endpoints
     assert http.get(f'/api/lab/accounts/{uid_other}/features', headers=headers).json()['gold']['enabled'] is False
