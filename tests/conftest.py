@@ -1,7 +1,9 @@
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import sys
 
+os.environ.setdefault('APP_ENV', 'test')
 if sys.platform == 'win32':
     import os
     os.environ['NO_COLOR'] = '1'
