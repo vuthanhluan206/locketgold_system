@@ -111,14 +111,7 @@ def build_profile(
     if has_custom_doh and doh_addrs:
         dns_settings['ServerAddresses'] = [str(a) for a in doh_addrs if a]
     if scoped_domains:
-        from urllib.parse import urlparse
-        doh_host = (urlparse(server_url).hostname or '').strip().lower()
-        filtered_domains = [
-            d for d in scoped_domains
-            if d and (doh_addrs or d.strip().lower() != doh_host)
-        ]
-        if filtered_domains:
-            dns_settings['SupplementalMatchDomains'] = filtered_domains
+        dns_settings['SupplementalMatchDomains'] = [d for d in scoped_domains if d]
     dns['DNSSettings'] = dns_settings
     contents = [dns]
 
