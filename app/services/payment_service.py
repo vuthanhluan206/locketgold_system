@@ -30,7 +30,7 @@ from uuid import uuid4
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 from cryptography.x509.oid import NameOID
 from fastapi import HTTPException
@@ -61,6 +61,41 @@ def _b64url_decode(segment: str) -> bytes:
     clean = segment.strip()
     pad = '=' * (-len(clean) % 4)
     return base64.urlsafe_b64decode(clean + pad)
+
+
+def get_or_create_entitlement_signing_key(app_state: Any) -> ed25519.Ed25519PrivateKey:
+    """Return a per-process Ed25519 private key for signing Trusted Entitlements CustomerInfo responses."""
+    key = getattr(app_state, '_trusted_entitlement_ed25519_key', None)
+    if key is None:
+        key = ed25519.Ed25519PrivateKey.generate()
+        setattr(app_state, '_trusted_entitlement_ed25519_key', key)
+    return key
+
+
+def sign_entitlement_response(
+    private_key: ed25519.Ed25519PrivateKey,
+    payload_bytes: bytes,
+    timestamp_ms: int,
+) -> str:
+    """Sign canonical CustomerInfo response bytes bound to timestamp_ms using Ed25519."""
+    message = f'{timestamp_ms}:'.encode('ascii') + payload_bytes
+    return _b64url_encode(private_key.sign(message))
+
+
+def verify_entitlement_response_signature(
+    public_key: ed25519.Ed25519PublicKey,
+    payload_bytes: bytes,
+    timestamp_ms: int,
+    signature_b64: str,
+) -> bool:
+    """Verify an Ed25519 Trusted Entitlements signature; returns False on tampering or invalid signature."""
+    try:
+        raw_sig = _b64url_decode(signature_b64)
+        message = f'{timestamp_ms}:'.encode('ascii') + payload_bytes
+        public_key.verify(raw_sig, message)
+        return True
+    except Exception:
+        return False
 
 
 def get_or_create_sandbox_storekit_key(app_state: Any) -> ec.EllipticCurvePrivateKey:

@@ -54,11 +54,20 @@ async def _resolve_account_and_build_response(
     payload = subscriber_response(account_id, eff_account, now)
     latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
 
+    from ..services.payment_service import get_or_create_entitlement_signing_key, sign_entitlement_response
+
+    raw_json = json.dumps(payload, separators=(',', ':')).encode('utf-8')
+    req_ts_ms = int(payload.get('request_date_ms') or int(now.timestamp() * 1000))
+    ed_key = get_or_create_entitlement_signing_key(request.app.state)
+    ed_sig = sign_entitlement_response(ed_key, raw_json, req_ts_ms)
+
     rev_num = eff_account.get('grant_revision', 0) if isinstance(eff_account, dict) else 0
     resp_headers = {
         'X-Lab-Entitlement-Status': status,
         'X-Lab-Entitlement-State': state_label,
         'X-RevenueCat-ETag': f'"{account_id}:{status}:r{rev_num}"',
+        'X-RevenueCat-Request-Time': str(req_ts_ms),
+        'X-RevenueCat-Signature': ed_sig,
     }
 
     lab_requests = getattr(request.app.state, 'lab_requests', None)
@@ -87,7 +96,23 @@ async def _resolve_account_and_build_response(
         except Exception:
             pass
 
-    return JSONResponse(content=payload, headers=resp_headers)
+    return Response(content=raw_json, media_type='application/json', headers=resp_headers)
+
+
+@router.get('/api/lab/entitlement-public-key')
+async def lab_entitlement_public_key(request: Request):
+    """Return the Ed25519 public key (SPKI PEM + raw base64url) for Trusted Entitlements verification in Lab."""
+    from cryptography.hazmat.primitives import serialization
+    from ..services.payment_service import _b64url_encode, get_or_create_entitlement_signing_key
+
+    ed_pub = get_or_create_entitlement_signing_key(request.app.state).public_key()
+    raw_bytes = ed_pub.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    pem_str = ed_pub.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode('ascii')
+    return {
+        'algorithm': 'Ed25519',
+        'public_key_b64url': _b64url_encode(raw_bytes),
+        'public_key_pem': pem_str,
+    }
 
 
 @router.get('/v1/subscribers/{account_id}', dependencies=[Depends(require_subscriber_access)])
