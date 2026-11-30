@@ -47,7 +47,7 @@ def _build_lab_test_env(monkeypatch, *, app_env='staging'):
     app.state.accounts_v2 = _mk_col(v2_store, 'locket_id')
     app.state.lab_signers = _mk_col(signers, '_id')
     app.state.payment_events = _mk_col(evt_ledger, '_id')
-    app.state.transactions_supported = True
+app.state.transactions_supported = None
 
     ent_col = AsyncMock()
     ent_col.find_one = AsyncMock(side_effect=lambda q, *a, **kw: (
