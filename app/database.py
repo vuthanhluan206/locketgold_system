@@ -170,6 +170,18 @@ async def sync_legacy_accounts_to_v2(db) -> int:
 async def lifespan(app: FastAPI):
     settings = get_settings()
     app.state.profile = None
+    app.state.storekit_trusted_root_ca = None
+    if settings.storekit_root_ca_path.strip():
+        try:
+            from pathlib import Path
+            raw_ca = Path(settings.storekit_root_ca_path.strip()).resolve(strict=True).read_bytes()
+            app.state.storekit_trusted_root_ca = (
+                x509.load_pem_x509_certificate(raw_ca)
+                if b'-----BEGIN CERTIFICATE' in raw_ca
+                else x509.load_der_x509_certificate(raw_ca)
+            )
+        except (ValueError, OSError) as exc:
+            logger.error('STOREKIT_ROOT_CA_INVALID: %s; x5c verification disabled', type(exc).__name__)
     try:
         has_dns = bool(settings.nextdns_id or getattr(settings, 'doh_server_url', ''))
         has_custom_doh = bool((getattr(settings, 'doh_server_url', '') or '').strip())
@@ -241,6 +253,7 @@ async def lifespan(app: FastAPI):
             ('entitlements', [('account_id', 1), ('entitlement_key', 1)], {'unique': True}),
             ('entitlements', 'store_transaction_id', {'sparse': True}),
             ('entitlements', 'original_transaction_id', {'sparse': True}),
+            ('payment_transactions', 'app_user_id', {}),
             ('download_tickets', 'ticket_hash', {'unique': True}),
             ('download_tickets', 'expires_at', {'expireAfterSeconds': 0}),
             ('audit', [('timestamp', -1)], {}),

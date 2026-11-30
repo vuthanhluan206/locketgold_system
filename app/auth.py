@@ -55,7 +55,11 @@ async def login(data: LoginInput, request: Request):
     encoded = admin['password_hash'] if admin else settings.superadmin_password_hash.get_secret_value()
     # Also perform an expensive verification for unknown emails; keep the event loop responsive.
     valid = await asyncio.to_thread(verify_password, data.password.get_secret_value(), encoded)
-    if not valid or admin is None or data.email != admin['email']:
+    email_matches = (
+        admin is not None
+        and secrets.compare_digest(data.email.encode('utf-8'), str(admin['email']).lower().encode('utf-8'))
+    )
+    if not valid or not email_matches:
         logger.warning(
             'ADMIN_LOGIN_REJECTED: credentials rejected',
         )

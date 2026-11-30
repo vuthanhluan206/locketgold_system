@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from ..config import get_settings
 from ..database import get_accounts
 from ..models import AccountId, LabGoldFeatures, compute_entitlement_status, subscriber_response
+from ..middleware import effective_https
 from ..security import require_subscriber_access
 from ..services.doh_service import decode_base64url_dns_param, resolve_lab_dns_wireformat
 from ..services.entitlement_service import effective_gold_account, find_canonical_account
@@ -150,15 +151,21 @@ async def subscriber_receipts(request: Request, accounts: Accounts):
 
     jws_payload = None
     if jws_candidate:
-        if get_settings().app_env == 'production':
-            raise HTTPException(403, 'Lab transaction verification is disabled in production')
+        settings = get_settings()
         trusted_root_ca = getattr(request.app.state, 'storekit_trusted_root_ca', None)
         try:
+            lab_pub_key = await receipt_lab_public_key(request.app.state, jws_candidate)
+            if settings.app_env == 'production' and lab_pub_key is not None:
+                raise HTTPException(403, 'Lab transaction verification is disabled in production')
             jws_payload = verify_storekit2_sandbox_jws(
                 jws_candidate,
-                trusted_public_key=await receipt_lab_public_key(request.app.state, jws_candidate),
+                trusted_public_key=None if settings.app_env == 'production' else lab_pub_key,
                 trusted_root_ca_cert=trusted_root_ca,
+                allowed_bundle_ids=settings.allowed_storekit_bundle_ids,
+                allow_production_x5c=(settings.app_env == 'production'),
             )
+        except HTTPException:
+            raise
         except ValueError as exc:
             raise HTTPException(422, f'Invalid StoreKit 2 JWS transaction: {exc}') from exc
 
@@ -498,7 +505,7 @@ async def lab_echo_inspect(request: Request):
         'request_id': req_id,
         'timestamp': now.isoformat().replace('+00:00', 'Z'),
         'service': 'LocketGold HTTPS Research Lab Inspector',
-        'tls_scheme': request.url.scheme,
+        'tls_scheme': 'https' if effective_https(request.scope, request.headers) else request.url.scheme,
         'host': request.headers.get('host', ''),
         'caller_kind': getattr(request.state, 'caller_kind', 'unknown'),
         'device_id': device_doc.get('device_id') if isinstance(device_doc, dict) else None,

@@ -5,7 +5,7 @@ from pymongo.errors import PyMongoError
 
 from app.auth import router as auth_router
 from app.database import lifespan
-from app.middleware import SecurityMiddleware, security_headers
+from app.middleware import SecurityMiddleware, effective_https, security_headers
 from app.routers import management, subscribers
 from app.locket_modifier import router as proxy_router
 
@@ -35,10 +35,12 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception):
+        nonce = getattr(request.state, 'csp_nonce', '')
+        is_https = effective_https(request.scope, request.headers)
         return JSONResponse(
             {'detail': 'Internal server error'},
             status_code=500,
-            headers=security_headers(request.state.csp_nonce, request.url.scheme == 'https'),
+            headers=security_headers(nonce, is_https),
         )
 
     app.include_router(subscribers.router)

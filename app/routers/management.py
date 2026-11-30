@@ -145,6 +145,11 @@ async def lookup_account(
 async def health_check(request: Request):
     settings = get_settings()
     profile_ready = bool(getattr(request.app.state, 'profile', None))
+    if settings.app_env == 'production':
+        return {
+            'status': 'ok',
+            'profile_ready': profile_ready,
+        }
     ca_loaded = False
     ca_fp = None
     try:

@@ -49,12 +49,14 @@ def generate_lab_root_ca(
     common_name: str = 'LocketGold Research Lab Root CA',
     organization: str = 'LocketGold Research Lab',
     country: str = 'VN',
-    validity_days: int = 3650,
+    validity_days: int = 365,
+    permitted_domains: list[str] | None = None,
 ) -> tuple[ec.EllipticCurvePrivateKey, x509.Certificate]:
     """
     Generate a standards-compliant X.509 Root CA for the Research Lab.
     Uses backdated NotBefore (now - 7 days) so devices with minor clock skew never reject it as NotYetValid,
-    and includes critical BasicConstraints(ca=True) + KeyUsage(key_cert_sign=True, crl_sign=True).
+    and includes critical BasicConstraints(ca=True) + KeyUsage(key_cert_sign=True, crl_sign=True)
+    and optional critical NameConstraints to restrict signing strictly to controlled lab domains.
     """
     private_key = ec.generate_private_key(ec.SECP256R1())
     subject = issuer = x509.Name([
@@ -63,7 +65,7 @@ def generate_lab_root_ca(
         x509.NameAttribute(NameOID.COMMON_NAME, common_name),
     ])
     now = datetime.now(timezone.utc)
-    cert = (
+    builder = (
         x509.CertificateBuilder()
         .subject_name(subject)
         .issuer_name(issuer)
@@ -87,8 +89,18 @@ def generate_lab_root_ca(
             critical=True,
         )
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(private_key.public_key()), critical=False)
-        .sign(private_key, hashes.SHA256())
     )
+    if permitted_domains:
+        clean_domains = [d.strip().lower().lstrip('.') for d in permitted_domains if d.strip()]
+        if clean_domains:
+            builder = builder.add_extension(
+                x509.NameConstraints(
+                    permitted_subtrees=[x509.DNSName(d) for d in clean_domains],
+                    excluded_subtrees=None,
+                ),
+                critical=True,
+            )
+    cert = builder.sign(private_key, hashes.SHA256())
     return private_key, cert
 
 

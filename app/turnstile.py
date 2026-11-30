@@ -24,6 +24,8 @@ async def verify_turnstile(token: str):
     secret = settings.turnstile_secret_key.get_secret_value()
     hostnames = [host.strip().lower() for host in settings.turnstile_hostname.split(',') if host.strip()]
     if not settings.turnstile_site_key and not secret:
+        if settings.app_env == 'production':
+            raise HTTPException(503, 'Cloudflare Turnstile bắt buộc phải được cấu hình trên môi trường production.')
         return
     if not settings.turnstile_site_key or not secret or not hostnames:
         raise HTTPException(503, 'Cloudflare Turnstile chưa được cấu hình đầy đủ.')

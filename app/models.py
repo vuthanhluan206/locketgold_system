@@ -53,6 +53,14 @@ def _is_public_uid_grant_policy_enabled() -> bool:
         from .config import get_settings
         return bool(get_settings().allow_admin_public_uid_grant)
     except Exception:
+        return False
+
+
+def _is_production_env() -> bool:
+    try:
+        from .config import get_settings
+        return get_settings().app_env == 'production'
+    except Exception:
         return True
 
 
@@ -67,14 +75,16 @@ def normalize_expiry(value) -> datetime:
 
 
 def has_verified_payment(record: dict) -> bool:
+    allowed_trust_pairs = {
+        ('x5c_pinned_root_ca', 'x5c_chain_verified'),
+        ('revenuecat_webhook_token', 'webhook_authenticated'),
+    }
+    if not _is_production_env():
+        allowed_trust_pairs.add(('lab_internal_sandbox_key', 'lab_simulated_jws'))
     return (
         record.get('grant_basis') == 'verified_payment'
         and bool(record.get('store_transaction_id'))
-        and (record.get('payment_trust_anchor'), record.get('payment_trust_level')) in {
-            ('lab_internal_sandbox_key', 'lab_simulated_jws'),
-            ('x5c_pinned_root_ca', 'x5c_chain_verified'),
-            ('revenuecat_webhook_token', 'webhook_authenticated'),
-        }
+        and (record.get('payment_trust_anchor'), record.get('payment_trust_level')) in allowed_trust_pairs
     )
 
 

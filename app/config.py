@@ -70,6 +70,14 @@ class Settings(BaseSettings):
     revenuecat_webhook_token: SecretStr | None = None
     revenuecat_app_id: str = ""
     revenuecat_gold_entitlement_id: str = ""
+    storekit_root_ca_path: str = Field(
+        default='',
+        validation_alias=AliasChoices('storekit_root_ca_path', 'STOREKIT_ROOT_CA_PATH'),
+    )
+    allowed_storekit_bundle_ids: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ['bond.vuthanhluan.locketgold.lab'],
+        validation_alias=AliasChoices('allowed_storekit_bundle_ids', 'ALLOWED_STOREKIT_BUNDLE_IDS'),
+    )
     turnstile_site_key: str = Field(default='', pattern=r'^[A-Za-z0-9_-]*$', max_length=256)
     turnstile_secret_key: SecretStr = SecretStr('')
     turnstile_hostname: str = ''
@@ -154,7 +162,7 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"Real Device Lab mode (LAB_MODE=real_device) cannot use loopback/unspecified IP "
                     f"'{self.lab_dns_target_ip}' for LAB_DNS_TARGET_IP — a real iPhone outside the VPS would resolve "
-                    f"the lab domain to itself! Set LAB_DNS_TARGET_IP to a reachable server IPv4 (e.g. 103.118.29.159)."
+                    f"the lab domain to itself! Set LAB_DNS_TARGET_IP to a reachable server IPv4 (e.g. 203.0.113.10)."
                 )
             if target_v6 is not None and (target_v6.is_loopback or target_v6.is_unspecified):
                 raise ValueError(
@@ -286,6 +294,22 @@ class Settings(BaseSettings):
             clean = d.lower()
             if clean in forbidden or any(clean.endswith('.' + fb) for fb in forbidden):
                 raise ValueError(f"Third-party domain '{d}' is prohibited in LAB_SCOPED_DOMAINS")
+        return items
+
+    @field_validator('allowed_storekit_bundle_ids', mode='before')
+    @classmethod
+    def validate_storekit_bundle_ids(cls, value: Any) -> list[str]:
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return ['bond.vuthanhluan.locketgold.lab']
+            items = json.loads(raw) if raw.startswith('[') else [b.strip() for b in raw.split(',') if b.strip()]
+        elif isinstance(value, list):
+            items = [str(b).strip() for b in value if str(b).strip()]
+        else:
+            raise ValueError('ALLOWED_STOREKIT_BUNDLE_IDS must be a list of bundle identifiers')
+        if not items or any(not re.fullmatch(r'[A-Za-z0-9.-]{3,155}', b) for b in items):
+            raise ValueError('Invalid bundle identifier in ALLOWED_STOREKIT_BUNDLE_IDS')
         return items
 
     @field_validator('subscriber_api_token', 'revenuecat_webhook_token')

@@ -39,9 +39,20 @@ def client_ip(scope) -> str:
     peer = scope['client'][0] if scope.get('client') else 'unknown'
     try:
         address = ip_address(peer)
-        if any(address in ip_network(cidr) for cidr in get_settings().trusted_proxy_cidrs):
-            forwarded = Headers(scope=scope).get('cf-connecting-ip', '')
-            return str(ip_address(forwarded))
+        trusted_nets = [ip_network(cidr) for cidr in get_settings().trusted_proxy_cidrs]
+        if any(address in net for net in trusted_nets):
+            hdrs = Headers(scope=scope)
+            cf_ip = hdrs.get('cf-connecting-ip', '').strip()
+            if cf_ip:
+                return str(ip_address(cf_ip))
+            real_ip = hdrs.get('x-real-ip', '').strip()
+            if real_ip:
+                return str(ip_address(real_ip))
+            xff = hdrs.get('x-forwarded-for', '')
+            for candidate in reversed([part.strip() for part in xff.split(',') if part.strip()]):
+                cand_ip = ip_address(candidate)
+                if not any(cand_ip in net for net in trusted_nets):
+                    return str(cand_ip)
         return str(address)
     except ValueError:
         return peer

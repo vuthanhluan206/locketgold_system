@@ -7,7 +7,7 @@
 
 ## 1. TỔNG QUAN KIẾN TRÚC HỆ THỐNG (SYSTEM TOPOLOGY)
 
-Hệ thống được thiết kế cho VPS Ubuntu ~1 GB RAM (`103.118.29.159`), tên miền `locketgold.vuthanhluan.bond`, kết nối tới cơ sở dữ liệu MongoDB Atlas (`locket_manager`) và tích hợp cấu hình NextDNS (`a8b247`).
+Hệ thống được thiết kế cho VPS Ubuntu ~1 GB RAM (`<VPS_IP>`), tên miền `locketgold.vuthanhluan.bond`, kết nối tới cơ sở dữ liệu MongoDB Atlas (`locket_manager`) và tích hợp cấu hình NextDNS (`<NEXTDNS_ID>`).
 
 ```mermaid
 flowchart TD
@@ -19,10 +19,10 @@ flowchart TD
     end
 
     subgraph DNS_Layer ["Tầng Phân giải DNS (NextDNS DoH)"]
-        NextDNS["NextDNS DoH (https://dns.nextdns.io/a8b247)"]
+        NextDNS["NextDNS DoH (https://dns.nextdns.io/<NEXTDNS_ID>)"]
     end
 
-    subgraph VPS_Layer ["Ubuntu VPS (103.118.29.159 - 1GB RAM - Docker Compose)"]
+    subgraph VPS_Layer ["Ubuntu VPS (<VPS_IP> - 1GB RAM - Docker Compose)"]
         Caddy["Caddy Reverse Proxy (Ports 80/443)\n- Public TLS: locketgold.vuthanhluan.bond (Let's Encrypt)\n- Lab TLS: *.lab.vuthanhluan.bond (Signed by Lab Root CA)"]
         
         subgraph FastAPI_App ["FastAPI Backend Container (Single Worker, Bounded RAM)"]
@@ -50,7 +50,7 @@ flowchart TD
 
     Safari -->|"HTTPS (Let's Encrypt)"| Caddy
     iOS_DNS -->|"RFC 8484 DoH"| NextDNS
-    NextDNS -->|"DNS Rewrite (Lab Domains -> 103.118.29.159)"| Lab_Client
+    NextDNS -->|"DNS Rewrite (Lab Domains -> <VPS_IP>)"| Lab_Client
     Lab_Client -->|"HTTPS (Verified by iOS_Trust)"| Caddy
     Caddy -->|"HTTP Internal (fastapi:8000)"| FastAPI_App
     M6 -->|"Read/Write 0600"| CA_Volume
@@ -110,10 +110,10 @@ flowchart TD
 - **Trách nhiệm:**
   - Sinh tệp cấu hình iOS `.mobileconfig` chuẩn XML Plist (`application/x-apple-aspen-config`) với `PayloadUUID` v4 duy nhất và lưu lịch sử vào collection `profile_versions`.
   - Hỗ trợ 3 chế độ cấu hình rõ ràng cho Research Lab:
-    1. **Mode `dns_only`:** Chỉ cài đặt `com.apple.dnsSettings.managed` trỏ về `https://dns.nextdns.io/a8b247`.
-    2. **Mode `dns_and_lab_ca`:** Kết hợp `com.apple.dnsSettings.managed` (`https://dns.nextdns.io/a8b247`) và `com.apple.security.root` (nhúng chứng chỉ Root CA của Research Lab đang còn hiệu lực).
+    1. **Mode `dns_only`:** Chỉ cài đặt `com.apple.dnsSettings.managed` trỏ về `https://dns.nextdns.io/<NEXTDNS_ID>`.
+    2. **Mode `dns_and_lab_ca`:** Kết hợp `com.apple.dnsSettings.managed` (`https://dns.nextdns.io/<NEXTDNS_ID>`) và `com.apple.security.root` (nhúng chứng chỉ Root CA của Research Lab đang còn hiệu lực).
     3. **Mode `scoped_lab_doh`:** Cho phép cấu hình `SupplementalMatchDomains` chỉ định rõ danh sách các tên miền thử nghiệm trong Lab (`*.lab.vuthanhluan.bond`, `sub-mock.vuthanhluan.bond`) để kiểm thử hành vi Split-DNS của iOS mà không ảnh hưởng đến lưu lượng Internet thông thường của iPhone.
-  - Cung cấp công cụ kiểm tra chéo (Verification Helper) hướng dẫn kiểm tra `https://test.nextdns.io` và định danh thiết bị trên NextDNS Logs (ví dụ qua Device Name prefix trong DoH URL `https://dns.nextdns.io/a8b247/<device-label>`).
+  - Cung cấp công cụ kiểm tra chéo (Verification Helper) hướng dẫn kiểm tra `https://test.nextdns.io` và định danh thiết bị trên NextDNS Logs (ví dụ qua Device Name prefix trong DoH URL `https://dns.nextdns.io/<NEXTDNS_ID>/<device-label>`).
 
 ### Module 6 — Root CA Lab Service (`app/services/pki_service.py`)
 - **Trách nhiệm:**

@@ -339,6 +339,8 @@ def verify_storekit2_sandbox_jws(
     *,
     trusted_public_key: ec.EllipticCurvePublicKey | None = None,
     trusted_root_ca_cert: x509.Certificate | None = None,
+    allowed_bundle_ids: set[str] | list[str] | None = None,
+    allow_production_x5c: bool = False,
 ) -> dict[str, Any]:
     """
     Cryptographically verify an ES256 StoreKit 2 JWS transaction token:
@@ -391,7 +393,8 @@ def verify_storekit2_sandbox_jws(
         raise ValueError('StoreKit 2 JWS payload must be a JSON object')
 
     bundle_id = str(payload.get('bundleId') or '')
-    if bundle_id not in ALLOWED_BUNDLE_IDS:
+    effective_bundles = set(allowed_bundle_ids) if allowed_bundle_ids is not None else ALLOWED_BUNDLE_IDS
+    if bundle_id not in effective_bundles:
         raise ValueError(f"Unauthorized StoreKit bundleId '{bundle_id}'")
 
     product_id = str(payload.get('productId') or '')
@@ -399,8 +402,13 @@ def verify_storekit2_sandbox_jws(
         raise ValueError(f"Unsupported StoreKit productId '{product_id}'")
 
     env = str(payload.get('environment') or '')
-    if env not in {'Sandbox', 'Xcode'}:
-        raise ValueError(f"Only authorized 'Sandbox' or 'Xcode' StoreKit environments are accepted in Lab (got '{env}')")
+    allowed_envs = (
+        {'Sandbox', 'Xcode', 'Production'}
+        if (allow_production_x5c and trust_anchor == 'x5c_pinned_root_ca')
+        else {'Sandbox', 'Xcode'}
+    )
+    if env not in allowed_envs:
+        raise ValueError(f"Unauthorized StoreKit environment '{env}' for trust anchor '{trust_anchor}'")
 
     for field in ('transactionId', 'originalTransactionId'):
         if not isinstance(payload.get(field), str) or not payload[field].strip():

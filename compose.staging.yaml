@@ -1,5 +1,5 @@
 # Zero-Conflict Staging Docker Compose (`compose.staging.yaml`)
-# Designed to run safely in parallel on the Ubuntu VPS (103.118.29.159) WHILE the old
+# Designed to run safely in parallel on the Ubuntu VPS (<VPS_IP>) WHILE the old
 # `locket.gold` Caddy container is still occupying ports 80 and 443.
 #
 # Key Security & Isolation Properties:

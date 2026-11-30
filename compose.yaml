@@ -5,7 +5,7 @@ services:
     env_file:
       - .env
     environment:
-      - ALLOW_LAB_CA_PROFILE=${ALLOW_LAB_CA_PROFILE:-true}
+      - ALLOW_LAB_CA_PROFILE=${ALLOW_LAB_CA_PROFILE:-false}
     expose:
       - "8000"
     volumes:

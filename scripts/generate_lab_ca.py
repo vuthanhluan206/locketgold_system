@@ -136,7 +136,7 @@ def generate_ca_and_leaf_files(
                 pass
 
     if ca_key is None or ca_cert is None:
-        ca_key, ca_cert = generate_lab_root_ca()
+        ca_key, ca_cert = generate_lab_root_ca(permitted_domains=domains)
         ca_key_bytes = ca_key.private_bytes(
             encoding=Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
