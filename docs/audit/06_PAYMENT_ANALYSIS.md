@@ -1,81 +1,77 @@
 # 06. PHÂN TÍCH CHUYÊN SÂU CƠ CHẾ THANH TOÁN VÀ ENTITLEMENT (`PAYMENT & ENTITLEMENT SECURITY ANALYSIS`)
 
-Tài liệu này phân tích toàn diện kiến trúc xác thực giao dịch, vòng đời subscription, cơ chế chống giả mạo/chống replay và sự phân tách rạch ròi giữa **8 lớp nguồn tin cậy và trạng thái quyền (Trust Anchors & Entitlement Layers)** trong `locketgold_system`.
+Tài liệu này phân tích toàn diện kiến trúc xác thực giao dịch, vòng đời subscription, cơ chế chống giả mạo/chống replay, chữ ký phản hồi Ed25519 và sự phân tách rạch ròi giữa **8 lớp nguồn tin cậy và trạng thái quyền (Trust Anchors & Entitlement Layers)** trong `locketgold_system` tại trạng thái mã nguồn hiện tại (`819a061`).
 
 ---
 
-## 1. Phân biệt 8 nguồn tin cậy và trạng thái quyền (Strict Separation of Trust Anchors)
+## 1. Phân biệt 8 nguồn tin cậy và trạng thái quyền (`Trust Anchors & Entitlement Layers`)
 
-Hệ thống `locketgold_system` tại [app/services/payment_service.py](file:///e:/locketgold/app/services/payment_service.py) và [app/models.py](file:///e:/locketgold/app/models.py) phân biệt rõ 8 khái niệm không được phép đánh đồng:
+Hệ thống `locketgold_system` tại [app/services/payment_service.py](file:///e:/locketgold/app/services/payment_service.py) và [app/models.py](file:///e:/locketgold/app/models.py) tách biệt 8 lớp khái niệm để không đánh đồng mô phỏng Lab với giao dịch Apple/RevenueCat thật:
 
-| STT | Lớp / Nguồn tin cậy | Định danh kỹ thuật trong hệ thống | Bản chất mật mã & Nguồn gốc | Có được đánh dấu `verified_by_apple` / `_server_uid_proof`? | Phạm vi hiệu lực |
+| STT | Lớp / Nguồn tin cậy | Định danh kỹ thuật trong hệ thống | Bản chất mật mã & Nguồn gốc | Có được đánh dấu `_server_uid_proof = True` / chấp nhận trên `production`? | Phạm vi hiệu lực |
 | :---: | :--- | :--- | :--- | :---: | :--- |
-| 1 | **Giao dịch Apple StoreKit Production** | `trust_anchor = "apple_storekit2_x5c"`, `environment = "Production"` | JWS ký bằng thuật toán `ES256` (ECDSA P-256), header chứa chuỗi chứng chỉ X.509 `x5c` 3 tầng (Leaf -> Intermediate -> **Apple Root CA - G3**) được xác thực chữ ký mật mã đầy đủ. | **CÓ (`True`)** | Hiệu lực thật trên hệ sinh thái Apple App Store Production. |
-| 2 | **Giao dịch Apple Sandbox** | `trust_anchor = "apple_storekit2_x5c"`, `environment = "Sandbox"` | JWS ký bởi Apple App Store Server cho môi trường Sandbox, xác thực qua chuỗi chứng chỉ X.509 `x5c` 3 tầng dẫn tới Apple Root CA, với trường `environment = "Sandbox"`. | **CÓ (`True`)** | Hiệu lực trên bản build Debug / TestFlight kết nối Apple Sandbox. |
-| 3 | **Xcode StoreKit Testing** | `trust_anchor = "xcode_storekit_testing"` / `environment = "Xcode"` | Giao dịch sinh cục bộ bởi khung kiểm thử StoreKit trong Xcode (sử dụng chứng chỉ cục bộ xuất từ file `.storekit`). | **KHÔNG (`False`)** | Chỉ có hiệu lực trong phiên gỡ lỗi Xcode cục bộ của nhà phát triển. |
-| 4 | **Giao dịch mô phỏng do Lab phát hành** | `trust_anchor = "lab_simulated_jws"`, `environment = "LabSandbox"`, `kid = "lab-storekit-key-1"` | JWS ký bằng khóa riêng ECDSA P-256 của phòng Lab (`get_lab_storekit_keypair()`) để kiểm thử luồng xác thực mật mã ES256 end-to-end mà không giả mạo chuỗi `x5c` của Apple. | **KHÔNG (`False`)** (`uid_source = "lab_simulated_jws"`) | Chỉ có hiệu lực kiểm thử bên trong hệ thống Lab (`locketgold_system`). |
-| 5 | **Entitlement do RevenueCat Production xác nhận** | `api.revenuecat.com` `CustomerInfo` | Quyền được máy chủ RevenueCat chính thức xác nhận sau khi RevenueCat gửi biên lai/JWS của người dùng lên máy chủ Apple để kiểm tra. | **CÓ** (trên hệ thống của LocketLabs/RevenueCat) | Quyết định trạng thái Gold trên ứng dụng Locket chính thức khi kết nối thẳng tới RevenueCat. |
-| 6 | **Entitlement trong MongoDB SSOT** | Collection `accounts_v2` & `accounts` (`compute_entitlement_status`) | Trạng thái quyền (`active`, `expired`, `revoked`, `unauthorized`) được lưu trữ và tính toán nhất quán trên cơ sở dữ liệu của `locketgold_system`. | Phụ thuộc vào `uid_source` và `payment_trust_anchor` của bản ghi | Nguồn dữ liệu chuẩn (SSOT) cho mọi API của `locketgold_system`. |
-| 7 | **Trạng thái Gold hiển thị trên giao diện (UI Gold Display)** | Phản hồi JSON `/v1/subscribers/{id}` -> Client UI rendering | Giao diện ứng dụng mở khóa huy hiệu vương miện Gold, biểu tượng ứng dụng hoặc khung tùy chỉnh dựa trên JSON `CustomerInfo` mà client nhận được. | **KHÔNG** (chỉ là trạng thái hiển thị phía Client) | Chỉ phản ánh những gì tầng giao diện (UI) của client vẽ ra trên màn hình. |
-| 8 | **Quyền sử dụng tính năng thực tế phía Server (Server-Authoritative Functional Gold)** | Kiểm tra quyền tại backend ứng dụng khi tải video 60s / lưu dữ liệu | Máy chủ backend của ứng dụng kiểm tra độc lập với cơ sở dữ liệu gói cước trước khi xử lý các tác vụ tốn tài nguyên (như lưu trữ/phân phối video 60s). | Đòi hỏi entitlement hợp lệ được backend ứng dụng công nhận | Chỉ hoạt động khi backend xử lý tính năng công nhận entitlement của tài khoản đó. |
+| 1 | **Giao dịch Apple StoreKit Production** | `payment_trust_anchor = "x5c_pinned_root_ca"`, `payment_trust_level = "x5c_chain_verified"`, `environment = "Production"` | JWS ký bằng thuật toán `ES256` (ECDSA P-256), header chứa chuỗi chứng chỉ X.509 `x5c` (`Leaf -> Intermediate -> Root`) khớp dấu vân tay SHA-256 của Root CA đã ghim (`STOREKIT_ROOT_CA_PATH`). Chỉ mở môi trường `'Production'` khi `app_env == 'production'` và `allow_production_x5c = True`. | **CHẤP NHẬN TRÊN PRODUCTION** (nếu đã có proof UID độc lập thì giữ `independently_verified`, ngược lại `grant_basis = "verified_payment"`) | Hiệu lực trên ứng dụng/bundle ID thuộc quyền sở hữu đã cấu hình trong `ALLOWED_STOREKIT_BUNDLE_IDS` (`app/config.py:77-80`). |
+| 2 | **Giao dịch Apple Sandbox** | `payment_trust_anchor = "x5c_pinned_root_ca"`, `payment_trust_level = "x5c_chain_verified"`, `environment = "Sandbox"` | JWS ký theo chuẩn StoreKit 2 với chuỗi chứng chỉ `x5c` dẫn tới Root CA đã ghim và `environment = "Sandbox"`. | **CHẤP NHẬN** (chỉ cho bundle được cấu hình, không tự phong `_server_uid_proof`) | Hiệu lực trên môi trường Debug / TestFlight kết nối StoreKit Sandbox. |
+| 3 | **Xcode StoreKit Testing** | `environment = "Xcode"` | Giao dịch tạo cục bộ từ Xcode StoreKit Testing (tập hợp môi trường cho phép `{'Sandbox', 'Xcode'}` ở chế độ non-production). Chưa có tệp `.storekit`/`.xcodeproj` trong kho thiết kế gốc (`01_FILE_INVENTORY.md`). | **CHỈ NON-PRODUCTION** | Phiên kiểm thử cục bộ Xcode. |
+| 4 | **Giao dịch mô phỏng do Lab phát hành** | `payment_trust_anchor = "lab_internal_sandbox_key"`, `payment_trust_level = "lab_simulated_jws"`, `payment_store = "lab"` | JWS ký bằng khóa riêng ECDSA P-256 của Lab (`get_or_create_sandbox_storekit_key()`), `kid` 16 ký tự SHA-256 đăng ký trong collection `lab_signers` (`receipt_lab_public_key()`, `app/services/payment_service.py:142-157`). Bị chặn hoàn toàn (`HTTP 403` và `has_verified_payment() == False`) khi `APP_ENV == 'production'`. | **KHÔNG (`_server_uid_proof = False`, `uid_assurance = "none"`)**; Bị cấm trên `production` | Chỉ dùng để kiểm thử luồng StoreKit 2 ES256 JWS end-to-end trong môi trường Lab. |
+| 5 | **Entitlement do RevenueCat Production xác nhận** | Webhook xác thực `REVENUECAT_WEBHOOK_TOKEN` (`payment_trust_anchor = "revenuecat_webhook_token"`, `payment_trust_level = "webhook_authenticated"`) | Sự kiện Server-to-Server gửi tới `POST /api/webhooks/revenuecat` (`app/routers/subscribers.py:386-505`), kiểm tra `app_id` (`REVENUECAT_APP_ID`), `entitlement_ids` (`REVENUECAT_GOLD_ENTITLEMENT_ID`) và `environment` (`PRODUCTION` / `SANDBOX`). | **CHẤP NHẬN** khi cấu hình đủ `REVENUECAT_WEBHOOK_TOKEN`, `REVENUECAT_APP_ID`, `REVENUECAT_GOLD_ENTITLEMENT_ID` | Đồng bộ vòng đời thuê bao từ dự án RevenueCat thuộc quyền sở hữu. |
+| 6 | **Entitlement trong MongoDB SSOT** | Collection `accounts_v2`, `accounts`, `entitlements` (`compute_entitlement_status`, `app/models.py:91-159`) | Trạng thái (`active`, `expired`, `revoked`, `pending`, `unauthorized`) được tính thời gian thực, yêu cầu `grant_revision` khớp giữa `accounts_v2` và `entitlements` (`effective_gold_account`, `app/services/entitlement_service.py`). | Phụ thuộc vào `grant_basis`, `verification_status` và `has_verified_payment()` | Nguồn dữ liệu chuẩn (SSOT) cho toàn bộ backend `locketgold_system`. |
+| 7 | **Trạng thái Gold hiển thị trên giao diện (UI Gold Display)** | JSON `CustomerInfo` từ `/v1/subscribers/{account_id}` (`subscriber_response`, `app/models.py:419-504`) kèm chữ ký Ed25519 | Phản hồi tương thích RevenueCat chứa 5 khóa entitlement (`Gold`, `gold`, `locket_gold`, `profile_badge`, `pro`) và `subscriber_attributes`, được ký Ed25519 (`X-RevenueCat-Signature`, `X-RevenueCat-Request-Time`, `X-RevenueCat-Key-Id`). | **KHÔNG** tự chứng minh quyền trên máy chủ bên thứ ba | Phản ánh trạng thái từ Lab SSOT tới Lab Client hoặc Web Portal. |
+| 8 | **Quyền sử dụng tính năng thực tế phía Server (Server-Authoritative Functional Gold)** | `GET /api/lab/accounts/{account_id}/features` (`app/routers/subscribers.py:23-30`) và backend của ứng dụng iOS thật | Backend tự kiểm tra `compute_entitlement_status(effective, now)` độc lập với UI trước khi trả `gold.enabled = true` và `max_video_duration_seconds: 60`. Với ứng dụng Locket App Store chính thức, máy chủ LocketLabs kiểm tra riêng và không phụ thuộc Lab SSOT. | Cần entitlement hợp lệ trên backend đích | Đã triển khai phía Lab Backend (`PASS`); trên app Locket chính thức là `BLOCKED`. |
 
 ---
 
 ## 2. Cơ chế xác thực chữ ký mật mã StoreKit 2 JWS (`app/services/payment_service.py`)
 
-Hệ thống triển khai quy trình xác thực 6 bước nghiêm ngặt trong hàm `verify_storekit2_jws_transaction()` ([app/services/payment_service.py](file:///e:/locketgold/app/services/payment_service.py#L225-L370)):
+Hàm `verify_storekit2_sandbox_jws()` ([app/services/payment_service.py](file:///e:/locketgold/app/services/payment_service.py#L400-L491)) thực thi quy trình xác thực mật mã 6 tầng:
 
-1. **Kiểm tra cấu trúc JWS Compact Serialization:**
-   - Tách 3 phần `header.payload.signature` mã hóa Base64URL. Nếu thiếu hoặc sai định dạng -> trả lỗi `422 Unprocessable Entity`.
-2. **Kiểm tra thuật toán ký (`alg`):**
-   - Bắt buộc `header.alg == "ES256"` (ECDSA trên đường cong P-256 với SHA-256 theo chuẩn Apple StoreKit 2). Từ chối ngay lập tức `alg: "none"`, `HS256` hoặc bất kỳ thuật toán nào khác (`422 Unsupported JWS algorithm`).
-3. **Xác thực nguồn khóa công khai (Trust Anchor Resolution):**
-   - **Trường hợp 1 — Chuỗi chứng chỉ X.509 `x5c` (`_verify_x5c_certificate_chain` tại dòng 118–208):**
-     - Yêu cầu chuỗi `x5c` có tối thiểu **3 chứng chỉ** (`Leaf` -> `Intermediate` -> `Root`). Từ chối chuỗi 1 hoặc 2 chứng chỉ tự ký.
-     - Kiểm tra thời hạn hiệu lực (`not_valid_before` / `not_valid_after`) của từng chứng chỉ trong chuỗi.
-     - Kiểm tra `BasicConstraints(ca=True)` trên chứng chỉ Intermediate và Root.
-     - Xác minh chữ ký mật mã của từng chứng chỉ con bằng khóa công khai của chứng chỉ cha (`issuer == subject`) và chữ ký tự ký của Root CA.
-     - Đối chiếu chứng chỉ gốc với kho chứng chỉ gốc đáng tin cậy (Apple Root CA - G3 SHA-256 fingerprint hoặc Root CA được cấu hình trong `trusted_root_pem`).
-     - Trích xuất khóa công khai `EllipticCurvePublicKey` từ chứng chỉ lá (`Leaf Certificate`) để xác minh chữ ký JWS.
-   - **Trường hợp 2 — Khóa Lab mô phỏng (`kid == "lab-storekit-key-1"`):**
-     - Chỉ được chấp nhận khi JWS **không** giả mạo `x5c` và dùng đúng `kid = "lab-storekit-key-1"`.
-     - Xác minh chữ ký bằng khóa công khai ECDSA P-256 của Lab.
-     - Gắn nhãn tường minh: `trust_anchor = "lab_simulated_jws"`, `x5c_chain_verified = False`, `verified_by_apple = False`.
-4. **Xác minh chữ ký số ECDSA (`r || s` 64-byte IEEE P1363 -> ASN.1 DER):**
-   - Chuyển đổi chữ ký 64-byte `r || s` của JWS sang định dạng DER bằng `encode_dss_signature(r, s)` và gọi `public_key.verify(der_sig, signing_input, ec.ECDSA(hashes.SHA256()))`. Nếu bất kỳ byte nào của payload hoặc chữ ký bị sửa đổi -> từ chối với lỗi `401 Unauthorized (JWS cryptographic signature verification failed)`.
-5. **Kiểm tra ràng buộc nghiệp vụ trong Payload:**
-   - Kiểm tra các trường bắt buộc: `transactionId`, `originalTransactionId`, `productId`, `bundleId`, `purchaseDate`.
-   - Kiểm tra `bundleId` phải nằm trong tập hợp được phép (`ALLOWED_BUNDLE_IDS`: `com.locket.Locket`, `com.locket.Locket.dev`, `bond.vuthanhluan.locketgold.lab`).
-   - Kiểm tra `productId` phải thuộc danh mục gói cước hợp lệ (`SUPPORTED_GOLD_PRODUCTS`).
-6. **Chống phát lại giao dịch sang tài khoản khác (Anti-Replay & Ownership Binding):**
-   - Trong `apply_verified_payment_state_to_ssot()` ([app/services/payment_service.py](file:///e:/locketgold/app/services/payment_service.py#L400-L435)), hệ thống tra cứu `transaction_id` và `original_transaction_id` trong collection `payment_transactions`.
-   - Nếu `transaction_id` đã từng được sử dụng bởi một `account_id` khác -> chặn ngay lập tức với lỗi **`HTTP 409 Conflict`** (`Transaction replay detected: transactionId ... is already bound to another account`).
-   - Nếu cùng một `account_id` gửi lại cùng một `transaction_id` (ví dụ khi bấm *Restore Purchases*) -> xử lý idempotent an toàn.
+1. **Kiểm tra cấu trúc Compact JWS:** Tách 3 đoạn Base64URL (`header.payload.signature`). Sai định dạng ném `ValueError` -> endpoint trả `HTTP 422`.
+2. **Bắt buộc thuật toán `ES256` & chữ ký 64 byte:** Từ chối mọi header có `alg != 'ES256'` hoặc chữ ký thô `r || s` khác 64 byte (`app/services/payment_service.py:427-430`).
+3. **Phân tách Trust Anchor giữa `x5c` và Khóa Lab (`lines 432-443` & `app/routers/subscribers.py:193-202`):**
+   - Nếu header chứa **`x5c`**: gọi `_verify_x5c_certificate_chain()` (`lines 338-397`), bắt buộc chuỗi từ 2–5 chứng chỉ DER (`Leaf -> ... -> Root`), đối chiếu `certs[-1].fingerprint(SHA256)` với `trusted_root_ca_cert` đã ghim trên server (chống chứng chỉ gốc tự phong của kẻ tấn công), kiểm tra `not_valid_before_utc <= now < not_valid_after_utc`, `BasicConstraints(ca=False)` cho lá và `ca=True` cho CA, xác minh chữ ký cha-con bằng `verify_cert_directly_issued_by()` (tương thích `cryptography <40` và `>=42`), và kiểm tra khóa công khai lá là ECDSA `SECP256R1`. Gắn `trust_anchor = 'x5c_pinned_root_ca'`, `payment_trust_level = 'x5c_chain_verified'`.
+   - Nếu **không** chứa `x5c`: `receipt_lab_public_key()` (`lines 142-157`) yêu cầu `kid` dài 16 ký tự đã được đăng ký trong collection `lab_signers` của MongoDB. Khi `settings.app_env == 'production'`, endpoint `/v1/receipts` từ chối ngay với `HTTP 403` (`app/routers/subscribers.py:194-195`). Gắn `trust_anchor = 'lab_internal_sandbox_key'`, `payment_trust_level = 'lab_simulated_jws'`.
+4. **Xác minh chữ ký ECDSA P-256 (`lines 445-453`):** Chuyển `r || s` sang ASN.1 DER bằng `encode_dss_signature(r, s)` và xác minh bằng `verify_pub_key.verify(..., ec.ECDSA(hashes.SHA256()))`.
+5. **Kiểm tra ràng buộc `bundleId`, `productId`, `environment` và dấu thời gian (`lines 458-487`):**
+   - `bundleId` phải nằm trong `settings.allowed_storekit_bundle_ids` (mặc định `'bond.vuthanhluan.locketgold.lab'`, có thể cấu hình qua `ALLOWED_STOREKIT_BUNDLE_IDS`, không còn tự ý cấp quyền cho bundle ID bên thứ ba).
+   - `productId` phải thuộc `SUPPORTED_GOLD_PRODUCTS` (`'com.locket.gold.yearly'`, `'locket_1600_1y'`, `'locket_gold_annual'`, `'com.locket.gold.monthly'`).
+   - `'Production'` chỉ được phép khi `allow_production_x5c=True` **và** `trust_anchor == 'x5c_pinned_root_ca'`.
+   - Kiểm tra phạm vi dấu thời gian `purchaseDate`, `expiresDate`, `signedDate`, `expiresDate >= purchaseDate`, và sự nhất quán giữa `app_user_id` với `appAccountToken`.
+6. **Đồng bộ SSOT nguyên tử, chống replay & giữ `_server_uid_proof` trung thực (`apply_verified_payment_state_to_ssot`, `lines 494-728`):**
+   - Yêu cầu `app_user_id` là Firebase UID 28 ký tự hợp lệ (`FIREBASE_UID_RE`).
+   - Sử dụng transaction MongoDB (`account_write_options(request)`): kiểm tra bảng `entitlements` và ghi nguyên tử cả `transaction_id` lẫn `original_transaction_id` vào `payment_transactions`. Nếu giao dịch đã thuộc tài khoản khác (`DuplicateKeyError` hoặc `persisted_owner`) -> trả **`HTTP 409 Conflict`**.
+   - Nếu đã ghi `payment_events` với cùng `event_id` và `event_fingerprint` -> trả kết quả idempotent (`_duplicate = True`); nếu cùng `event_id` nhưng khác `fingerprint` -> `HTTP 409`.
+   - Từ chối sự kiện cũ / sai thứ tự (`eff_event_ms < prev_event_ms` hoặc `tied_reactivation`) với `HTTP 409`.
+   - Không bao giờ nâng khống `_server_uid_proof = True` từ một JWS mô phỏng (`lines 603-618`).
 
 ---
 
-## 3. Vòng đời giao dịch và đồng bộ RevenueCat Server Webhook
+## 3. Chữ ký Ed25519 trên phản hồi Entitlement (`Trusted Entitlements Signing`)
 
-Endpoint `POST /v1/webhooks/revenuecat` ([app/routers/subscribers.py](file:///e:/locketgold/app/routers/subscribers.py#L195-L209) và `process_revenuecat_webhook_event()` trong [app/services/payment_service.py](file:///e:/locketgold/app/services/payment_service.py#L510-L645)) đảm bảo tính toàn vẹn theo 4 cơ chế:
-
-1. **Xác thực Webhook Secret:**
-   - Kiểm tra header `Authorization: Bearer <secret>` bằng ` hmac.compare_digest()` chống tấn công timing attack.
-2. **Chống xử lý trùng lặp sự kiện (Event ID Idempotency):**
-   - Mỗi sự kiện webhook có `event.id` được lưu vào collection `webhook_events`. Nếu `event.id` đã tồn tại -> trả kết quả thành công kèm `idempotent_replay: True` mà không ghi đè hay tăng `grant_revision` lần hai.
-3. **Chống sự kiện cũ đến muộn (Out-of-Order / Stale Event Protection):**
-   - Mỗi bản ghi tài khoản lưu `last_webhook_event_timestamp_ms`. Nếu một sự kiện webhook đến muộn có `event_timestamp_ms < last_webhook_event_timestamp_ms` -> từ chối với **`HTTP 409 Conflict`** để ngăn sự kiện cũ ghi đè trạng thái mới nhất của tài khoản.
-4. **Ánh xạ trạng thái theo loại sự kiện (`event.type`):**
-   - `INITIAL_PURCHASE`, `RENEWAL`, `UNCANCELLATION`, `PRODUCT_CHANGE`, `NON_RENEWING_PURCHASE`: cập nhật `expires_date` mới -> trạng thái `active`.
-   - `EXPIRATION`: cập nhật `expires_date` về thời điểm hết hạn -> trạng thái `expired`.
-   - `CANCELLATION`, `BILLING_ISSUE`: nếu có `cancel_reason == "CUSTOMER_SUPPORT"` (hoàn tiền/thu hồi ngay) hoặc không còn hạn tương lai -> chuyển sang `revoked` / `expired`; nếu vẫn còn thời hạn trả trước (`expires_date > now`) -> giữ quyền `active` cho đến hết chu kỳ thanh toán theo đúng chuẩn Apple StoreKit.
+Từ các commit `db821ce` và `da94271`, toàn bộ phản hồi từ `/v1/subscribers/{account_id}`, `/api/lab/subscribers/{account_id}` và `/v1/receipts` được ký bằng Ed25519 ([app/routers/subscribers.py](file:///e:/locketgold/app/routers/subscribers.py#L57-L77)):
+- Server ký thông điệp `f"{req_ts_ms}:{raw_json}"` bằng `get_or_create_entitlement_signing_key()` (nạp khóa cố định từ `TRUSTED_ENTITLEMENTS_PRIVATE_KEY_PEM` nếu có, hoặc sinh khóa Ed25519 cho tiến trình Lab).
+- Đính kèm các header: `X-RevenueCat-ETag`, `X-RevenueCat-Request-Time`, `X-RevenueCat-Key-Id`, `X-RevenueCat-Signature`.
+- Phơi bày khóa công khai qua `GET /api/lab/entitlement-public-key` (`lines 108-126`).
+- Client kiểm chứng tại [scripts/lab_test_client.py](file:///e:/locketgold/scripts/lab_test_client.py#L52-L102) dùng khóa công khai đã ghim (`pinned_key` + `pinned_key_id`), kiểm tra độ tươi dấu thời gian trong cửa sổ `+/- 300s`, đối chiếu `request_date_ms` và `app_user_id`, chặn hoàn toàn giả mạo nội dung hoặc replay phản hồi cũ.
 
 ---
 
-## 4. Giải thích nguyên nhân kết quả Gold trong Lab Backend không tự động áp vào ứng dụng Locket App Store chính thức
+## 4. Vòng đời Sandbox JWS & RevenueCat Server Webhook (`app/routers/subscribers.py`)
 
-1. **Ứng dụng Locket chính thức trên App Store:**
-   - Khi khởi động, SDK `Purchases` (RevenueCat iOS SDK) bên trong ứng dụng Locket gọi tới `https://api.revenuecat.com/v1/subscribers/<firebase_uid>` bằng API Key sản xuất của LocketLabs.
-   - Khi người dùng bấm mua gói Gold trên ứng dụng thật, StoreKit 2 trên iOS giao tiếp trực tiếp với máy chủ Apple (`sandbox.itunes.apple.com` / `buy.itunes.apple.com`) và gửi biên lai đã ký của Apple lên máy chủ RevenueCat.
-2. **Ranh giới của hệ thống Lab (`locketgold_system`):**
-   - Hệ thống Lab không sở hữu khóa riêng của Apple Root CA và không chiếm quyền điều khiển tên miền `api.revenuecat.com` trên mạng công cộng.
-   - Do đó, khi một tài khoản được kích hoạt Gold trong MongoDB SSOT của Lab (bằng Admin, bằng Invite Code `COC-CON6EMEYG`, hoặc bằng giao dịch `lab_simulated_jws`), trạng thái Gold đó có hiệu lực đầy đủ trên seluruh hệ thống API của Lab (`/v1/subscribers/{id}`, `/api/gold/status`, Web Portal & Gold Studio) và trên các bản build ứng dụng được cấu hình trỏ về endpoint của Lab, nhưng **không thay đổi cơ sở dữ liệu sản xuất của Apple hay RevenueCat**.
+1. **Mô phỏng vòng đời StoreKit 2 Sandbox (`POST /api/lab/storekit/sandbox-transaction`, `lines 280-383`):**
+   - `purchase`: phát hành `transactionId` và `originalTransactionId` mới.
+   - `renew`: tra `accounts_v2.original_transaction_id` hiện có của tài khoản để giữ nguyên `originalTransactionId` xuyên suốt các lần gia hạn, chỉ tạo `transactionId` mới (commit `b9012a5`).
+   - `expire` / `revoke`: tác động đúng lên `transactionId`/`originalTransactionId` hiện có của tài khoản.
+   - `fail`: trả `PURCHASE_DECLINED` (`jws_transaction: None`, `success: False`) và tuyệt đối không ghi hay đổi trạng thái SSOT.
+2. **Webhook RevenueCat (`POST /api/webhooks/revenuecat`, `lines 386-505`):**
+   - Xác thực `Authorization: Bearer <REVENUECAT_WEBHOOK_TOKEN>` bằng `secrets.compare_digest` (tách biệt với `SUBSCRIBER_API_TOKEN`, trả `HTTP 503` nếu chưa cấu hình).
+   - Xử lý đầy đủ 7 sự kiện: `INITIAL_PURCHASE`, `RENEWAL`, `UNCANCELLATION`, `EXPIRATION`, `REFUND` (thu hồi ngay với `revoked_dt=now`), `CANCELLATION`, `BILLING_ISSUE` (trả `entitlement_changed: False`, không thu hồi quyền trước hạn khi người dùng chỉ tắt tự động gia hạn).
+   - Idempotency theo `'rc:' + event.id` trong `payment_events` và chống sự kiện cũ theo `event_timestamp_ms`.
+
+---
+
+## 5. Vì sao trạng thái Gold trong Lab Backend không tự áp vào ứng dụng Locket App Store chính thức?
+
+1. **Ứng dụng Locket App Store chính thức (`com.locket.Locket`):** SDK RevenueCat bên trong app gửi yêu cầu trực tiếp tới `https://api.revenuecat.com` và giao tiếp StoreKit với máy chủ Apple (`buy.itunes.apple.com` / `sandbox.itunes.apple.com`); backend `api.locketcamera.com` của LocketLabs xác thực độc lập trước khi cho phép tính năng phía server.
+2. **Ranh giới tuân thủ của `locketgold_system`:** Hệ thống chủ động cấm MITM/hijack tên miền sản xuất của bên thứ ba (`api.revenuecat.com`, `api.locketcamera.com`), giới hạn `ALLOWED_STOREKIT_BUNDLE_IDS` mặc định ở `'bond.vuthanhluan.locketgold.lab'`, và cấm `lab_simulated_jws` trên `APP_ENV=production`. Vì vậy:
+   - Mọi luồng thanh toán, chữ ký, replay, webhook và quyền Gold hoạt động **end-to-end 100%** trong phạm vi Lab Backend, Lab Test Client và các bản build iOS được cấp quyền trỏ về hệ thống.
+   - Trên ứng dụng Locket chính thức tải từ App Store mà chưa có gói thuê bao Apple ID hợp lệ hoặc bản build nghiên cứu của nhà phát triển, trạng thái nghiệm thu thực tế trên app là **`BLOCKED`** — tuyệt đối không dùng kết quả Mock/Lab để báo `PASS`.

@@ -84,6 +84,7 @@ def test_issue2_staging_compose_zero_port_conflict_with_production_caddy():
 def test_issue3_no_automatic_db_migration_on_fastapi_startup(monkeypatch):
     """Verify FastAPI lifespan startup NEVER automatically mutates or migrates `accounts` -> `accounts_v2`."""
     pw_hash = hash_password('test-secret-password-123')
+    monkeypatch.setenv('APP_ENV', 'production')
     monkeypatch.setenv('SUPERADMIN_EMAIL', 'admin@example.test')
     monkeypatch.setenv('SUPERADMIN_PASSWORD_HASH', pw_hash)
     monkeypatch.setenv('MONGODB_URI', 'mongodb://127.0.0.1:27017')
@@ -263,6 +264,8 @@ def test_issue5_mobileconfig_dns_only_vs_lab_ca_and_plist_validation(monkeypatch
     _, ca_cert = generate_lab_root_ca()
     ca_pem = inspect_certificate_metadata(ca_cert)['pem']
 
+    monkeypatch.setenv('APP_ENV', 'production')
+    monkeypatch.setenv('APP_ENV', 'production')
     monkeypatch.setenv('SUPERADMIN_EMAIL', 'admin@example.test')
     monkeypatch.setenv('SUPERADMIN_PASSWORD_HASH', pw_hash)
     monkeypatch.setenv('MONGODB_URI', 'mongodb://127.0.0.1:27017')
@@ -307,6 +310,7 @@ def test_issue5_mobileconfig_dns_only_vs_lab_ca_and_plist_validation(monkeypatch
 def test_issue6_and_7_mongodb_fail_closed_and_srv_auth_error_resilience(monkeypatch):
     """Verify subscriber endpoint fails closed (HTTP 503) on MongoDB errors (Auth, SRV DNS, network failure)."""
     pw_hash = hash_password('test-secret-password-123')
+    monkeypatch.setenv('APP_ENV', 'production')
     monkeypatch.setenv('SUPERADMIN_EMAIL', 'admin@example.test')
     monkeypatch.setenv('SUPERADMIN_PASSWORD_HASH', pw_hash)
     monkeypatch.setenv('MONGODB_URI', 'mongodb://127.0.0.1:27017')
