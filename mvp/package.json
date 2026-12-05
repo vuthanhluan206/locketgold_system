@@ -1,0 +1,19 @@
+{
+  "name": "locket-gold-security-research-mvp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Minimal Node.js Security Research MVP for certificate, mobileconfig, and Gold entitlement fixture verification",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "check:cert": "node scripts/check-cert.mjs",
+    "check:plist": "node scripts/check-plist.mjs",
+    "check:api": "node scripts/check-api.mjs",
+    "check:health": "node scripts/health-check.mjs",
+    "verify:vps": "node scripts/verify-vps-lab.mjs",
+    "test": "node scripts/check-cert.mjs && node scripts/check-plist.mjs && node scripts/check-api.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
