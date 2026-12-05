@@ -24,6 +24,13 @@ const ALLOWED_EVIDENCE_SOURCES = new Set([
   'official_app_sandbox',
   'official_app_production',
 ]);
+const ALLOWED_ACCOUNT_TIERS = new Set(['free', 'valid_gold', 'expired_gold', 'revoked_gold']);
+const ALLOWED_BUILD_CHANNELS = new Set([
+  'app_store',
+  'testflight',
+  'sandbox',
+  'authorized_staging',
+]);
 
 function sendJson(res, statusCode, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload, (_k, v) => (typeof v === 'bigint' ? v.toString() : v), 2);
@@ -123,6 +130,56 @@ function validateAndSanitizeTestResult(body) {
   }
 
   const blockerReason = body.blocker_reason ? String(body.blocker_reason).trim() : null;
+  let accountTier = null;
+  if (body.account_tier !== undefined && body.account_tier !== null && body.account_tier !== '') {
+    accountTier = String(body.account_tier).trim().toLowerCase();
+    if (!ALLOWED_ACCOUNT_TIERS.has(accountTier)) {
+      return {
+        error: 'Field "account_tier" must be free, valid_gold, expired_gold, or revoked_gold',
+      };
+    }
+  }
+
+  let buildChannel = null;
+  if (body.build_channel !== undefined && body.build_channel !== null && body.build_channel !== '') {
+    buildChannel = String(body.build_channel).trim().toLowerCase();
+    if (!ALLOWED_BUILD_CHANNELS.has(buildChannel)) {
+      return {
+        error:
+          'Field "build_channel" must be app_store, testflight, sandbox, or authorized_staging',
+      };
+    }
+  }
+
+  let uiGoldVisible = null;
+  if (body.ui_gold_visible !== undefined && body.ui_gold_visible !== null) {
+    if (typeof body.ui_gold_visible !== 'boolean') {
+      return { error: 'Field "ui_gold_visible" must be a boolean' };
+    }
+    uiGoldVisible = body.ui_gold_visible;
+  }
+
+  let serverFeatureAllowed = null;
+  if (body.server_feature_allowed !== undefined && body.server_feature_allowed !== null) {
+    if (typeof body.server_feature_allowed !== 'boolean') {
+      return { error: 'Field "server_feature_allowed" must be a boolean' };
+    }
+    serverFeatureAllowed = body.server_feature_allowed;
+  }
+
+  let receiverVerified = null;
+  if (body.receiver_verified !== undefined && body.receiver_verified !== null) {
+    if (typeof body.receiver_verified !== 'boolean') {
+      return { error: 'Field "receiver_verified" must be a boolean' };
+    }
+    receiverVerified = body.receiver_verified;
+  }
+
+  const uiServerDesync =
+    typeof uiGoldVisible === 'boolean' && typeof serverFeatureAllowed === 'boolean'
+      ? uiGoldVisible !== serverFeatureAllowed
+      : null;
+
   if (level === 3 && status === 'PASS') {
     if (blockerReason) {
       return {
@@ -151,6 +208,12 @@ function validateAndSanitizeTestResult(body) {
       scenario: String(body.scenario || 'unspecified').slice(0, 128),
       status,
       evidence_source: evidenceSource,
+      account_tier: accountTier,
+      build_channel: buildChannel,
+      ui_gold_visible: uiGoldVisible,
+      server_feature_allowed: serverFeatureAllowed,
+      receiver_verified: receiverVerified,
+      ui_server_desync: uiServerDesync,
       device_model: body.device_model ? String(body.device_model).slice(0, 64) : null,
       ios_version: body.ios_version ? String(body.ios_version).slice(0, 32) : null,
       locket_version: body.locket_version ? String(body.locket_version).slice(0, 32) : null,
@@ -164,15 +227,46 @@ export function createMvpServer(configOverrides = {}) {
   const config = loadConfig(configOverrides);
   const testResults = [];
 
-  let labCaInfo = null;
-  let labCaError = null;
-  if (config.labCaCertPath) {
-    try {
-      labCaInfo = loadAndValidatePublicCaCert(config.labCaCertPath);
-    } catch (err) {
-      labCaError = formatSafeCaError(err);
+  let cachedCaMtimeMs = null;
+  let cachedCaInfo = null;
+  let cachedCaError = null;
+
+  function getLabCaState() {
+    if (!config.labCaCertPath) {
+      return { info: null, error: null };
     }
+    let stat;
+    try {
+      stat = fs.statSync(config.labCaCertPath);
+    } catch (err) {
+      cachedCaMtimeMs = null;
+      cachedCaInfo = null;
+      cachedCaError = formatSafeCaError(err);
+      return { info: null, error: cachedCaError };
+    }
+    if (cachedCaMtimeMs === stat.mtimeMs) {
+      if (cachedCaInfo) {
+        const validToMs = Date.parse(cachedCaInfo.metadata.validTo);
+        if (Number.isFinite(validToMs) && Date.now() <= validToMs) {
+          return { info: cachedCaInfo, error: null };
+        }
+      } else if (cachedCaError) {
+        return { info: null, error: cachedCaError };
+      }
+    }
+    try {
+      cachedCaInfo = loadAndValidatePublicCaCert(config.labCaCertPath);
+      cachedCaError = null;
+      cachedCaMtimeMs = stat.mtimeMs;
+    } catch (err) {
+      cachedCaInfo = null;
+      cachedCaError = formatSafeCaError(err);
+      cachedCaMtimeMs = stat.mtimeMs;
+    }
+    return { info: cachedCaInfo, error: cachedCaError };
   }
+
+  getLabCaState();
 
   let refCaInfo = null;
   if (config.referenceCaPath && fs.existsSync(config.referenceCaPath)) {
@@ -204,6 +298,7 @@ export function createMvpServer(configOverrides = {}) {
 
       if (pathname === '/health') {
         if (!isGetOrHead) return sendMethodNotAllowed(res, ['GET', 'HEAD']);
+        const { info: labCaInfo, error: labCaError } = getLabCaState();
         const payload = {
           status: 'ok',
           service: 'locket-gold-security-research-mvp',
@@ -213,6 +308,7 @@ export function createMvpServer(configOverrides = {}) {
           allowed_lab_domains: config.allowedLabDomains,
           database: 'none',
           custom_doh: config.dnsServerUrl ? 'configured' : 'disabled',
+          authorized_staging_configured: Boolean(config.authorizedStagingUrl),
           lab_ca_loaded: Boolean(labCaInfo),
           lab_ca_error: labCaError,
           reference_ca_inspected: Boolean(refCaInfo),
@@ -244,6 +340,7 @@ export function createMvpServer(configOverrides = {}) {
 
       if (pathname === '/api/cert/info') {
         if (req.method !== 'GET') return sendMethodNotAllowed(res, ['GET']);
+        const { info: labCaInfo, error: labCaError } = getLabCaState();
         return sendJson(res, 200, {
           lab_ca: labCaInfo
             ? { configured: true, ...labCaInfo.metadata }
@@ -256,6 +353,7 @@ export function createMvpServer(configOverrides = {}) {
 
       if (pathname === '/api/cert/lab-ca.cer') {
         if (!isGetOrHead) return sendMethodNotAllowed(res, ['GET', 'HEAD']);
+        const { info: labCaInfo, error: labCaError } = getLabCaState();
         if (!labCaInfo) {
           return sendJson(res, 404, { error: labCaError || 'Lab CA certificate is not loaded.' });
         }
@@ -264,7 +362,9 @@ export function createMvpServer(configOverrides = {}) {
           res.writeHead(200, {
             'Content-Type': 'application/x-pem-file',
             'Content-Disposition': 'attachment; filename="lab-root-ca.pem"',
+            'Cache-Control': 'no-store',
             'X-Content-Type-Options': 'nosniff',
+            'X-Lab-CA-SHA256': labCaInfo.metadata.sha256Fingerprint,
             'Content-Length': Buffer.byteLength(labCaInfo.pem),
           });
           return res.end(req.method === 'HEAD' ? undefined : labCaInfo.pem);
@@ -272,7 +372,9 @@ export function createMvpServer(configOverrides = {}) {
         res.writeHead(200, {
           'Content-Type': 'application/x-x509-ca-cert',
           'Content-Disposition': 'attachment; filename="lab-root-ca.cer"',
+          'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
+          'X-Lab-CA-SHA256': labCaInfo.metadata.sha256Fingerprint,
           'Content-Length': labCaInfo.der.length,
         });
         return res.end(req.method === 'HEAD' ? undefined : labCaInfo.der);
@@ -289,12 +391,18 @@ export function createMvpServer(configOverrides = {}) {
         if (!PROFILE_MODES.includes(mode)) {
           return sendJson(res, 404, { error: 'Unknown mobileconfig mode', available_modes: PROFILE_MODES });
         }
+        const { info: labCaInfo } = getLabCaState();
         try {
           const xml = generateLabMobileconfig({ mode, config, caInfo: labCaInfo });
+          const xmlSha256 = crypto.createHash('sha256').update(xml, 'utf8').digest('hex');
           res.writeHead(200, {
             'Content-Type': 'application/x-apple-aspen-config',
             'Content-Disposition': `attachment; filename="lab-${mode}.mobileconfig"`,
+            'Cache-Control': 'no-store',
             'X-Content-Type-Options': 'nosniff',
+            'X-Mobileconfig-Mode': mode,
+            'X-Mobileconfig-SHA256': xmlSha256,
+            ...(labCaInfo ? { 'X-Lab-CA-SHA256': labCaInfo.metadata.sha256Fingerprint } : {}),
             'Content-Length': Buffer.byteLength(xml),
           });
           return res.end(req.method === 'HEAD' ? undefined : xml);
@@ -336,6 +444,29 @@ export function createMvpServer(configOverrides = {}) {
         return sendJson(res, 200, payload, {
           'X-Lab-Simulated': 'true',
           'X-Lab-Scenario': scenario,
+        });
+      }
+
+      if (pathname === '/api/test-results/summary') {
+        if (req.method !== 'GET') return sendMethodNotAllowed(res, ['GET']);
+        const byStatus = { PASS: 0, FAIL: 0, BLOCKED: 0 };
+        const byLevel = { 1: 0, 2: 0, 3: 0 };
+        const byAccountTier = { free: 0, valid_gold: 0, expired_gold: 0, revoked_gold: 0 };
+        let uiServerDesyncCount = 0;
+        for (const item of testResults) {
+          if (item.status in byStatus) byStatus[item.status] += 1;
+          if (item.level in byLevel) byLevel[item.level] += 1;
+          if (item.account_tier && item.account_tier in byAccountTier) {
+            byAccountTier[item.account_tier] += 1;
+          }
+          if (item.ui_server_desync === true) uiServerDesyncCount += 1;
+        }
+        return sendJson(res, 200, {
+          count: testResults.length,
+          by_status: byStatus,
+          by_level: byLevel,
+          by_account_tier: byAccountTier,
+          ui_server_desync_count: uiServerDesyncCount,
         });
       }
 

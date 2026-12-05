@@ -55,7 +55,7 @@ export function assertLabDomainAllowed(domain) {
 
 export function loadConfig(overrides = {}) {
   const env = { ...process.env, ...overrides };
-  const labDomain = assertLabDomainAllowed(env.LAB_DOMAIN || 'lab.vuthanhluan.bond');
+  const labDomain = assertLabDomainAllowed(env.LAB_DOMAIN || 'mock.lab.vuthanhluan.bond');
   const rawAllowed = env.ALLOWED_LAB_DOMAINS
     ? String(env.ALLOWED_LAB_DOMAINS).split(',').map((s) => s.trim()).filter(Boolean)
     : [labDomain];
@@ -75,6 +75,20 @@ export function loadConfig(overrides = {}) {
     assertLabDomainAllowed(parsed.hostname);
   }
 
+  const authorizedStagingUrl = (env.AUTHORIZED_STAGING_URL || '').trim();
+  if (authorizedStagingUrl) {
+    let parsedStaging;
+    try {
+      parsedStaging = new URL(authorizedStagingUrl);
+    } catch {
+      throw new Error(`Invalid AUTHORIZED_STAGING_URL "${authorizedStagingUrl}"`);
+    }
+    if (parsedStaging.protocol !== 'https:') {
+      throw new Error('AUTHORIZED_STAGING_URL must use https://');
+    }
+    assertLabDomainAllowed(parsedStaging.hostname);
+  }
+
   return Object.freeze({
     port: Number(env.PORT || 8080),
     host: env.HOST || '0.0.0.0',
@@ -84,6 +98,7 @@ export function loadConfig(overrides = {}) {
     httpsKeyPath: (env.HTTPS_KEY_PATH || '').trim(),
     labCaCertPath: (env.LAB_CA_CERT_PATH || '').trim(),
     dnsServerUrl,
+    authorizedStagingUrl,
     logLevel: (env.LOG_LEVEL || 'info').toLowerCase(),
     referenceCaPath: (
       env.REFERENCE_CA_PATH ||

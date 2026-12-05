@@ -1,4 +1,4 @@
-{$LAB_DOMAIN:lab.vuthanhluan.bond} {
+{$LAB_DOMAIN:mock.lab.vuthanhluan.bond} {
 	encode gzip
 
 	header {
@@ -9,7 +9,12 @@
 	}
 
 	reverse_proxy lab-api:8080 {
+		header_down -X-Content-Type-Options
+		header_up Host {host}
 		header_up X-Forwarded-Proto {scheme}
 		header_up X-Real-IP {remote_host}
+		health_uri /health
+		health_interval 30s
+		health_timeout 5s
 	}
 }

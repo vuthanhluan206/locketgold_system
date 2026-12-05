@@ -47,7 +47,14 @@ export function loadAndValidatePublicCaCert(certPath) {
   if (now < Date.parse(cert.validFrom) || now > Date.parse(cert.validTo)) {
     throw new Error('CA certificate is expired or not yet valid.');
   }
+  const selfSigned = cert.verify(cert.publicKey);
+  if (!selfSigned) {
+    throw new Error('Root CA certificate must be self-signed.');
+  }
   const der = cert.raw;
+  const derHex = der.toString('hex');
+  const hasKeyUsage = derHex.includes('0603551d0f');
+  const hasNameConstraints = derHex.includes('0603551d1e');
   const keyDetails = cert.publicKey.asymmetricKeyDetails || {};
   const normalizedKeyDetails = {
     ...keyDetails,
@@ -67,11 +74,13 @@ export function loadAndValidatePublicCaCert(certPath) {
       validFrom: cert.validFrom,
       validTo: cert.validTo,
       ca: cert.ca,
+      hasKeyUsage,
+      hasNameConstraints,
       keyUsage: cert.keyUsage || [],
       sha256Fingerprint: cert.fingerprint256,
       publicKeyType: cert.publicKey.asymmetricKeyType,
       publicKeyDetails: normalizedKeyDetails,
-      selfSigned: cert.verify(cert.publicKey),
+      selfSigned,
       sizeBytes: der.length,
     },
   };

@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { REPO_ROOT } from '../src/config.js';
 import { FIXTURE_SCENARIOS } from '../src/fixtures.js';
@@ -42,7 +45,7 @@ const refCer = path.join(REPO_ROOT, 'Tai_lieu_thiet_ke', 'LocketGold-Installer',
 const { server: srvA } = createMvpServer({
   PORT: '0',
   HOST: '127.0.0.1',
-  LAB_DOMAIN: 'lab.vuthanhluan.bond',
+  LAB_DOMAIN: 'mock.lab.vuthanhluan.bond',
   LAB_CA_CERT_PATH: refCer,
 });
 
@@ -50,17 +53,29 @@ const { server: srvA } = createMvpServer({
 const { server: srvB } = createMvpServer({
   PORT: '0',
   HOST: '127.0.0.1',
-  LAB_DOMAIN: 'lab.vuthanhluan.bond',
+  LAB_DOMAIN: 'mock.lab.vuthanhluan.bond',
   LAB_CA_CERT_PATH: '/internal/secret/path/missing-ca.cer',
+});
+
+// Server C: Dynamic CA hot-reload check after startup
+const tmpCaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'locket-mvp-ca-'));
+const hotCaPath = path.join(tmpCaDir, 'hot-lab-ca.cer');
+const { server: srvC } = createMvpServer({
+  PORT: '0',
+  HOST: '127.0.0.1',
+  LAB_DOMAIN: 'mock.lab.vuthanhluan.bond',
+  LAB_CA_CERT_PATH: hotCaPath,
 });
 
 await Promise.all([
   new Promise((resolve) => srvA.listen(0, '127.0.0.1', resolve)),
   new Promise((resolve) => srvB.listen(0, '127.0.0.1', resolve)),
+  new Promise((resolve) => srvC.listen(0, '127.0.0.1', resolve)),
 ]);
 
 const baseUrlA = `http://127.0.0.1:${srvA.address().port}`;
 const baseUrlB = `http://127.0.0.1:${srvB.address().port}`;
+const baseUrlC = `http://127.0.0.1:${srvC.address().port}`;
 
 try {
   // 1. Health (GET & HEAD) & no DB / no custom DoH assertions
@@ -81,10 +96,19 @@ try {
   assert.equal(hMethod.status, 405);
   assert.equal(hMethod.headers.allow, 'GET, HEAD');
 
-  // 2. Error path redaction (Server B missing CA)
+  // 2. Error path redaction (Server B missing CA) & dynamic CA hot-reload (Server C)
   const hB = JSON.parse((await requestJson(baseUrlB, '/health')).text);
   assert.equal(hB.lab_ca_loaded, false);
   assert.equal(hB.lab_ca_error.includes('/internal/secret/path'), false);
+
+  const hCBefore = JSON.parse((await requestJson(baseUrlC, '/health')).text);
+  assert.equal(hCBefore.lab_ca_loaded, false);
+  fs.copyFileSync(refCer, hotCaPath);
+  const hCAfter = JSON.parse((await requestJson(baseUrlC, '/health')).text);
+  assert.equal(hCAfter.lab_ca_loaded, true);
+  const certCAfter = JSON.parse((await requestJson(baseUrlC, '/api/cert/info')).text);
+  assert.equal(certCAfter.lab_ca.configured, true);
+  assert.equal(certCAfter.lab_ca.selfSigned, true);
 
   // 3. Connection check & header redaction
   const conn = await requestJson(baseUrlA, '/api/connection-check', {
@@ -129,6 +153,13 @@ try {
   const mcCa = await requestJson(baseUrlA, '/api/mobileconfig/root_ca_only');
   assert.equal(mcCa.status, 200);
   assert.equal(mcCa.headers['content-type'], 'application/x-apple-aspen-config');
+  assert.equal(mcCa.headers['cache-control'], 'no-store');
+  assert.equal(mcCa.headers['x-mobileconfig-mode'], 'root_ca_only');
+  assert.equal(mcCa.headers['x-lab-ca-sha256'], certJson.lab_ca.sha256Fingerprint);
+  assert.equal(
+    mcCa.headers['x-mobileconfig-sha256'],
+    crypto.createHash('sha256').update(mcCa.text, 'utf8').digest('hex'),
+  );
   assert.equal(mcCa.text.includes('com.apple.security.root'), true);
   assert.equal(mcCa.text.includes('com.apple.dnsSettings.managed'), false);
   assert.equal(mcCa.text.includes('<key>PayloadRemovalDisallowed</key>\n    <false/>'), true);
@@ -206,6 +237,11 @@ try {
       scenario: 'Official Locket iOS Check',
       status: 'BLOCKED',
       evidence_source: 'lab_fixture',
+      account_tier: 'free',
+      build_channel: 'app_store',
+      ui_gold_visible: true,
+      server_feature_allowed: false,
+      receiver_verified: false,
       observed_behavior:
         'User test@example.com presented eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig123456',
       blocker_reason: 'No developer-authorized Locket build or paid StoreKit subscription available',
@@ -213,17 +249,35 @@ try {
     },
   });
   assert.equal(blockedLevel3.status, 201);
+
+  const badTier = await requestJson(baseUrlA, '/api/test-results', {
+    method: 'POST',
+    body: { level: 3, status: 'BLOCKED', account_tier: 'invalid_tier' },
+  });
+  assert.equal(badTier.status, 422);
+
   const stored = JSON.parse((await requestJson(baseUrlA, '/api/test-results')).text);
   assert.equal(stored.count, 1);
   assert.equal(stored.results[0].status, 'BLOCKED');
+  assert.equal(stored.results[0].account_tier, 'free');
+  assert.equal(stored.results[0].build_channel, 'app_store');
+  assert.equal(stored.results[0].ui_server_desync, true);
   assert.equal(stored.results[0].observed_behavior.includes('test@example.com'), false);
   assert.equal(stored.results[0].observed_behavior.includes('eyJhbGciOiJIUzI1NiJ9'), false);
   assert.equal('access_token' in stored.results[0], false);
 
+  const summary = JSON.parse((await requestJson(baseUrlA, '/api/test-results/summary')).text);
+  assert.equal(summary.count, 1);
+  assert.equal(summary.by_status.BLOCKED, 1);
+  assert.equal(summary.by_account_tier.free, 1);
+  assert.equal(summary.ui_server_desync_count, 1);
+
   console.log(
-    'CHECK_API: PASS (all endpoints, HEAD/400/405/413/422, 8 Gold fixtures, sanitizer, and Level 3 guard verified)',
+    'CHECK_API: PASS (all endpoints, dynamic CA reload, HEAD/400/405/413/422, 8 Gold fixtures, sanitizer, and Level 3 guard verified)',
   );
 } finally {
   srvA.close();
   srvB.close();
+  srvC.close();
+  fs.rmSync(tmpCaDir, { recursive: true, force: true });
 }

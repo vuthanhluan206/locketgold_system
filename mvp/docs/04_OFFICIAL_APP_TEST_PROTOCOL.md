@@ -2,7 +2,7 @@
 
 Tài liệu này dùng để chuẩn bị và thực hiện kiểm thử Cấp độ 3 (Yêu cầu 12 & 13) khi có thiết bị iPhone thử nghiệm và tài khoản đối chứng hợp lệ trong phạm vi được LocketLabs / Apple StoreKit ủy quyền.
 
-> **Nguyên tắc bắt buộc:** Tuyệt đối **không** dùng kết quả từ `/api/fixtures/*` để điền `PASS` cho Cấp độ 3. Chỉ được ghi `PASS` khi quan sát trực tiếp trên ứng dụng Locket iOS chạy với tài khoản thuê bao hợp lệ (Apple App Store / Apple Sandbox / bản build được cấp quyền) và ghi đủ `device_model`, `ios_version`, `locket_version`.
+> **Nguyên tắc bắt buộc:** Tuyệt đối **không** dùng kết quả từ `/api/fixtures/*` để điền `PASS` cho Cấp độ 3. Chỉ được ghi `PASS` khi quan sát trực tiếp trên ứng dụng Locket iOS chạy với tài khoản thuê bao hợp lệ (Apple App Store / Apple Sandbox / TestFlight / bản build được cấp quyền) và ghi đủ `device_model`, `ios_version`, `locket_version`. Các trường nội bộ chưa quan sát trực tiếp (như ứng dụng có dùng RevenueCat hay StoreKit 2 hay backend riêng) tuyệt đối không tự khẳng định là sự thật (xem [05_CREDIBILITY_AND_RESEARCH_REPORT.md](05_CREDIBILITY_AND_RESEARCH_REPORT.md)).
 
 ---
 
@@ -22,13 +22,13 @@ Tài liệu này dùng để chuẩn bị và thực hiện kiểm thử Cấp �
 
 | STT | Hạng mục kiểm tra | Kỳ vọng ở Tài khoản Free (A) | Kỳ vọng ở Tài khoản Gold hợp lệ (B) | Tiêu chí nhất quán UI vs Quyền lợi máy chủ |
 | :---: | :--- | :--- | :--- | :--- |
-| 1 | Huy hiệu Gold trên giao diện | Không hiển thị | Hiển thị đúng huy hiệu Gold | UI khớp với `entitlements.Gold` từ RevenueCat thật |
-| 2 | Quay & gửi Video 60 giây | Giới hạn thời lượng Free | Cho phép quay và **máy chủ tiếp nhận/phân phối** thành công video <= 60s | Nếu UI cho quay 60s nhưng server trả `403`/cắt ngắn -> ghi nhận **Desync (Lỗ hổng UI/Server)** |
+| 1 | Huy hiệu Gold trên giao diện | Không hiển thị | Hiển thị đúng huy hiệu Gold | UI khớp với trạng thái thuê bao hợp lệ của tài khoản |
+| 2 | Quay & gửi Video 60 giây | Giới hạn thời lượng Free | Cho phép quay và **máy chủ tiếp nhận/phân phối** thành công video <= 60s | Nếu UI cho quay 60s nhưng server trả `403`/cắt ngắn/lỗi ở máy nhận -> ghi nhận **Desync (Lỗ hổng UI/Server)** |
 | 3 | Private Posts | Không có quyền / bị khóa | Gửi và hiển thị bình thường | Kiểm tra trên tài khoản nhận xem bài có lên feed đúng không |
 | 4 | Bộ lọc Gold (`Gold Filters`) | Bị khóa hoặc hiện nút nâng cấp | Áp dụng và ảnh gửi đi giữ nguyên bộ lọc | Ảnh nhận ở máy đối chứng phải có bộ lọc |
-| 5 | Camera Filters | Bộ lọc cơ bản | Mở khóa đầy đủ bộ lọc | Khớp với danh sách entitlement hợp lệ |
-| 6 | Holiday Effects | Chỉ hiệu ứng miễn phí | Mở khóa theo gói Gold | Khớp với cờ máy chủ |
-| 7 | Tắt app đa nhiệm & mở lại | Vẫn giữ trạng thái Free | Tự đồng bộ lại và giữ trạng thái Gold từ StoreKit/RevenueCat | Không bị mất quyền đột ngột |
+| 5 | Camera Filters | Bộ lọc cơ bản | Mở khóa đầy đủ bộ lọc | Khớp với quyền của tài khoản đang kiểm thử |
+| 6 | Holiday Effects | Chỉ hiệu ứng miễn phí | Mở khóa theo gói Gold | Khớp với kết quả hiển thị thực tế |
+| 7 | Tắt app đa nhiệm & mở lại | Vẫn giữ trạng thái Free | Tự đồng bộ lại và giữ trạng thái Gold từ nguồn thuê bao hợp lệ | Không bị mất quyền đột ngột |
 | 8 | Đăng xuất & đăng nhập lại | Trạng thái Free | Gắn đúng lại thuê bao của tài khoản B (hoặc giữ nguyên Free ở A) | Không rò rỉ quyền sang tài khoản khác |
 | 9 | Ngắt mạng (Airplane Mode) rồi bật lại | Không có quyền Gold | Duy trì cache hợp lệ ngắn hạn và tự kiểm tra lại ngay khi có mạng | Nếu hết hạn khi mất mạng -> thu hồi ngay khi online lại |
 | 10 | Bấm `Restore Purchases` | Không khôi phục được Gold | Tài khoản Apple ID sở hữu giao dịch khôi phục thành công, tài khoản khác không ăn ké được | Chống replay giao dịch giữa các UID |

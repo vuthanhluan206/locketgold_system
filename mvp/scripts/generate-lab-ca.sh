@@ -4,7 +4,7 @@ set -euo pipefail
 # Generates a scoped Research Lab Root CA and Leaf TLS certificate using OpenSSL.
 # Strictly refuses invalid hostnames and third-party production domains.
 
-LAB_DOMAIN="${1:-${LAB_DOMAIN:-lab.vuthanhluan.bond}}"
+LAB_DOMAIN="${1:-${LAB_DOMAIN:-mock.lab.vuthanhluan.bond}}"
 CLEAN_DOMAIN="$(printf '%s' "$LAB_DOMAIN" | tr '[:upper:]' '[:lower:]' | sed 's/\.$//')"
 
 if ! printf '%s' "$CLEAN_DOMAIN" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'; then
@@ -91,4 +91,13 @@ chmod 0644 "$PRIV_DIR/lab-leaf.pem"
 
 echo "Generated Lab Root CA and Leaf TLS certificate for domain: $CLEAN_DOMAIN"
 openssl verify -CAfile "$PUB_DIR/lab-root-ca.pem" "$PRIV_DIR/lab-leaf.pem"
-openssl x509 -in "$PUB_DIR/lab-root-ca.cer" -inform DER -noout -subject -issuer -serial -dates -fingerprint -sha256
+ROOT_CERT_PUB="$(openssl x509 -in "$PUB_DIR/lab-root-ca.pem" -pubkey -noout | sha256sum | awk '{print $1}')"
+ROOT_KEY_PUB="$(openssl pkey -in "$PRIV_DIR/lab-root-ca.key" -pubout | sha256sum | awk '{print $1}')"
+LEAF_CERT_PUB="$(openssl x509 -in "$PRIV_DIR/lab-leaf.pem" -pubkey -noout | sha256sum | awk '{print $1}')"
+LEAF_KEY_PUB="$(openssl pkey -in "$PRIV_DIR/lab-leaf.key" -pubout | sha256sum | awk '{print $1}')"
+if [ "$ROOT_CERT_PUB" != "$ROOT_KEY_PUB" ] || [ "$LEAF_CERT_PUB" != "$LEAF_KEY_PUB" ]; then
+  echo "ERROR: Certificate and private key public-key mismatch detected!" >&2
+  exit 1
+fi
+echo "Keypair verification PASS (Root CA + Leaf cert match private keys)"
+openssl x509 -in "$PUB_DIR/lab-root-ca.cer" -inform DER -noout -subject -issuer -serial -dates -fingerprint -sha256 -ext keyUsage,nameConstraints

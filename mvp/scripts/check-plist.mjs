@@ -61,9 +61,9 @@ console.log('=== [2] KIỂM TRA 3 CHẾ ĐỘ MOBILECONFIG DO MVP TẠO (PHẠM 
 const refCer = path.join(REPO_ROOT, 'Tai_lieu_thiet_ke', 'LocketGold-Installer', 'LocketGoldCA.cer');
 const caInfo = loadAndValidatePublicCaCert(refCer);
 const cfg = loadConfig({
-  LAB_DOMAIN: 'lab.vuthanhluan.bond',
-  ALLOWED_LAB_DOMAINS: 'lab.vuthanhluan.bond',
-  DNS_SERVER_URL: 'https://lab.vuthanhluan.bond/dns-query',
+  LAB_DOMAIN: 'mock.lab.vuthanhluan.bond',
+  ALLOWED_LAB_DOMAINS: 'mock.lab.vuthanhluan.bond',
+  DNS_SERVER_URL: 'https://mock.lab.vuthanhluan.bond/dns-query',
 });
 
 for (const mode of ['root_ca_only', 'dns_only', 'root_ca_and_dns']) {
